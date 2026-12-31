@@ -1,0 +1,41 @@
+# what was said first | what was said after it | amount | who paid | who shares ("all" is the whole group)
+dinner 1200 | Priya ko hatao | 1200 | me | me+Rahul+Deepak
+dinner 1200 | Priya ko nikal do | 1200 | me | me+Rahul+Deepak
+dinner 1200 | Rahul aur Priya ko hata do | 1200 | me | me+Deepak
+dinner 1200 paid by Rahul | Deepak ne diya tha | 1200 | Deepak | all
+dinner 1200 paid by Rahul | paise maine diye the | 1200 | me | all
+dinner 1200 paid by Rahul | nahi nahi Priya ne diye | 1200 | Priya | all
+dinner 1200 | amount 1500 kar do | 1500 | me | all
+dinner 1200 | galat 1500 tha | 1500 | me | all
+cab 300 with Rahul | Priya ko bhi jodo | 300 | me | me+Rahul+Priya
+cab 300 with Rahul | Deepak bhi tha | 300 | me | me+Rahul+Deepak
+cab 300 with Rahul | sabko jodo | 300 | me | all
+dinner 1200 | mujhe hatao | 1200 | me | Rahul+Priya+Deepak
+dinner 1200 | sirf mere aur Rahul ke beech | 1200 | me | me+Rahul
+dinner 1200 paid by Rahul | Rahul ne nahi Priya ne diya | 1200 | Priya | all
+राहुल ने डिनर के 1200 दिए | प्रिया को हटाओ | 1200 | Rahul | me+Rahul+Deepak
+राहुल ने डिनर के 1200 दिए | दीपक ने दिए थे | 1200 | Deepak | all
+डिनर 1200 | 1500 कर दो | 1500 | me | all
+डिनर 1200 | राहुल और प्रिया को निकाल दो | 1200 | me | me+Deepak
+राहुल के साथ कैब 300 | प्रिया को भी जोड़ो | 300 | me | me+Rahul+Priya
+राहुल ने डिनर के 1200 दिए | राहुल नहीं प्रिया | 1200 | Priya | all
+lunch 900 | Deepak ko hata dena | 900 | me | me+Rahul+Priya
+lunch 900 | Priya nahi thi | 900 | me | me+Rahul+Deepak
+lunch 900 | Deepak ka naam hatao | 900 | me | me+Rahul+Priya
+lunch 900 paid by Priya | nahi Rahul ne diya tha | 900 | Rahul | all
+lunch 900 paid by Priya | maine diya tha | 900 | me | all
+lunch 900 | 900 nahi 950 | 950 | me | all
+lunch 900 | saade nau sau karo | 950 | me | all
+taxi 400 with Priya | Rahul ko bhi add karo | 400 | me | me+Priya+Rahul
+taxi 400 with Priya | Rahul aur Deepak bhi the | 400 | me | all
+taxi 400 with Priya | sab the | 400 | me | all
+lunch 900 | main nahi tha | 900 | me | Rahul+Priya+Deepak
+lunch 900 | sirf Rahul aur Deepak | 900 | me | Rahul+Deepak
+lunch 900 paid by Priya | Priya ki jagah Deepak | 900 | Deepak | all
+प्रिया ने लंच के 900 दिए | राहुल को निकालो | 900 | Priya | me+Priya+Deepak
+प्रिया ने लंच के 900 दिए | मैंने दिए थे | 900 | me | all
+लंच 900 | दीपक नहीं था | 900 | me | me+Rahul+Priya
+लंच 900 | 900 नहीं 950 | 950 | me | all
+लंच 900 | दीपक और राहुल को हटा दो | 900 | me | me+Priya
+प्रिया के साथ टैक्सी 400 | राहुल भी था | 400 | me | me+Priya+Rahul
+प्रिया ने लंच के 900 दिए | प्रिया की जगह दीपक | 900 | Deepak | all

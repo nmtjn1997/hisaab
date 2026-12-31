@@ -1,0 +1,78 @@
+# several expenses said in one go | amount:who paid:who shares ; the next one. "all" is the whole group.
+chai 40 Rahul ne di aur auto 120 maine | 40:Rahul:all ; 120:me:all
+petrol 500 Deepak ne dalwaya phir toll 90 maine diya | 500:Deepak:all ; 90:me:all
+nashta 300 Priya ne diya lunch 900 Rahul ne | 300:Priya:all ; 900:Rahul:all
+cab 250 aur dinner 1800 dono maine diye | 250:me:all ; 1800:me:all
+beer 600 sirf mere aur Rahul ke liye aur pizza 800 sabka | 600:me:me+Rahul ; 800:me:all
+paani 20 chips 50 aur biscuit 30 | 20:me:all ; 50:me:all ; 30:me:all
+Rahul ne hotel ke 5000 diye aur Priya ne khane ke 1200 | 5000:Rahul:all ; 1200:Priya:all
+subah chai 60 raat ko dinner 1500 Deepak ne diya | 60:me:all ; 1500:Deepak:all
+scooty 800 Rahul ne petrol 300 maine aur parking 40 Priya ne | 800:Rahul:all ; 300:me:all ; 40:Priya:all
+dinner 1500 Rahul aur Priya ne diya | 1500:Priya+Rahul:all
+maine aur Rahul ne lunch kiya 400 | 400:me:me+Rahul
+चाय 40 राहुल ने दी और ऑटो 120 मैंने | 40:Rahul:all ; 120:me:all
+पेट्रोल 500 दीपक ने डलवाया फिर टोल 90 मैंने दिया | 500:Deepak:all ; 90:me:all
+नाश्ता 300 प्रिया ने दिया लंच 900 राहुल ने दिया | 300:Priya:all ; 900:Rahul:all
+पानी 20 चिप्स 50 और बिस्किट 30 | 20:me:all ; 50:me:all ; 30:me:all
+राहुल ने होटल के 5000 दिए और प्रिया ने खाने के 1200 दिए | 5000:Rahul:all ; 1200:Priya:all
+बियर 600 सिर्फ मेरे और राहुल के लिए और पिज्जा 800 सबका | 600:me:me+Rahul ; 800:me:all
+टैक्सी दो सौ पचास और डिनर अठारह सौ मैंने दिए | 250:me:all ; 1800:me:all
+डिनर 1500 राहुल और प्रिया ने दिया | 1500:Priya+Rahul:all
+auto 80 maine diya aur coffee 240 Priya ne | 80:me:all ; 240:Priya:all
+lunch 700 Rahul ne diya uske baad ice cream 200 Deepak ne khilayi | 700:Rahul:all ; 200:Deepak:all
+toll 60 parking 30 petrol 400 sab maine diye | 60:me:all ; 30:me:all ; 400:me:all
+Priya ne chai ke 80 diye phir Rahul ne samose ke 120 diye | 80:Priya:all ; 120:Rahul:all
+bus 160 maine di, wapas auto 200 Deepak ne | 160:me:all ; 200:Deepak:all
+hotel paanch hazaar Rahul ne aur khana do hazaar maine | 5000:Rahul:all ; 2000:me:all
+beer 500 Priya nahi pi aur dinner 1600 sabka | 500:me:me+Rahul+Deepak ; 1600:me:all
+sunscreen 350 sirf Priya ka aur paani 60 sabka | 350:me:Priya ; 60:me:all
+Rahul aur maine cab li 300 | 300:me:me+Rahul
+ऑटो 80 मैंने दिया और कॉफी 240 प्रिया ने दी | 80:me:all ; 240:Priya:all
+लंच 700 राहुल ने दिया उसके बाद आइसक्रीम 200 दीपक ने खिलाई | 700:Rahul:all ; 200:Deepak:all
+टोल 60 पार्किंग 30 पेट्रोल 400 | 60:me:all ; 30:me:all ; 400:me:all
+प्रिया ने चाय के 80 दिए फिर राहुल ने समोसे के 120 दिए | 80:Priya:all ; 120:Rahul:all
+होटल पांच हजार राहुल ने और खाना दो हजार मैंने | 5000:Rahul:all ; 2000:me:all
+सनस्क्रीन 350 सिर्फ प्रिया का और पानी 60 सबका | 350:me:Priya ; 60:me:all
+सुबह का नाश्ता 400 दीपक ने दिया रात का खाना 1300 मैंने दिया | 400:Deepak:all ; 1300:me:all
+कैब 300 दीपक ने दी और उसी ने टोल 50 दिया | 300:Deepak:all ; 50:Deepak:all
+लंच 900 मैंने और राहुल ने दिया | 900:Rahul+me:all
+taxi 350 maine di aur beach par nariyal paani 120 Priya ne | 350:me:all ; 120:Priya:all
+lunch was 900 paid by Rahul and the cab back was 250 by me | 900:Rahul:all ; 250:me:all
+I paid 300 for breakfast and Priya paid 700 for lunch | 300:me:all ; 700:Priya:all
+petrol 600, toll 80, parking 50 | 600:me:all ; 80:me:all ; 50:me:all
+beer 400 Rahul aur Deepak ke liye, pizza 900 sabke liye | 400:me:Rahul+Deepak ; 900:me:all
+Deepak ne scooty ke 700 diye petrol ke 200 maine diye | 700:Deepak:all ; 200:me:all
+coffee 160 and sandwich 220 both paid by Priya | 160:Priya:all ; 220:Priya:all
+hotel 6000 Rahul, dinner 1400 Priya, cab 300 me | 6000:Rahul:all ; 1400:Priya:all ; 300:me:all
+dinner 1100 except Priya and drinks 800 for me and Deepak | 1100:me:me+Rahul+Deepak ; 800:me:me+Deepak
+chai pee 60 ki aur samose khaye 100 ke | 60:me:all ; 100:me:all
+boat ride 2000 Deepak ne book ki lunch 850 Rahul ne karaya | 2000:Deepak:all ; 850:Rahul:all
+yesterday cab 200 and dinner 900 paid by Deepak | 200:me:all ; 900:Deepak:all
+चाय 60 और समोसे 100 राहुल ने दिए | 60:me:all ; 100:Rahul:all
+होटल 6000 राहुल ने डिनर 1400 प्रिया ने कैब 300 मैंने | 6000:Rahul:all ; 1400:Priya:all ; 300:me:all
+दीपक ने स्कूटी के 700 दिए पेट्रोल के 200 मैंने दिए | 700:Deepak:all ; 200:me:all
+बस 150 और ऑटो 90 दोनों राहुल ने दिए | 150:Rahul:all ; 90:Rahul:all
+लंच 800 प्रिया को छोड़कर और कॉफी 200 सबकी | 800:me:me+Rahul+Deepak ; 200:me:all
+नाश्ता तीन सौ लंच छह सौ डिनर हजार | 300:me:all ; 600:me:all ; 1000:me:all
+राहुल ने चार सौ की बियर ली और मैंने दो सौ के चिप्स | 400:Rahul:all ; 200:me:all
+पार्किंग 40 फिर टिकट 500 दीपक ने लिए | 40:me:all ; 500:Deepak:all
+auto 90 Priya ne diya aur wapas cab 260 Rahul ne | 90:Priya:all ; 260:Rahul:all
+Rahul paid 500 for petrol and I paid 120 for the toll | 500:Rahul:all ; 120:me:all
+breakfast was 450 by Deepak and lunch was 800 by Priya | 450:Deepak:all ; 800:Priya:all
+tea 40, biscuits 30, water 20 | 40:me:all ; 30:me:all ; 20:me:all
+wine 1200 for Priya and me, juice 300 for Rahul | 1200:me:me+Priya ; 300:me:Rahul
+Priya ne taxi ke 400 diye khane ke 950 Deepak ne diye | 400:Priya:all ; 950:Deepak:all
+museum 200 and bus 80 both by Rahul | 200:Rahul:all ; 80:Rahul:all
+villa 9000 Priya, scooter 1000 Rahul, beer 700 Deepak | 9000:Priya:all ; 1000:Rahul:all ; 700:Deepak:all
+massage 1500 only for me and lunch 640 for everyone | 1500:me:me ; 640:me:all
+juice piya 90 ka aur maggi khayi 120 ki | 90:me:all ; 120:me:all
+scuba 5000 Rahul ne book kiya dinner 1700 Deepak ne khilaya | 5000:Rahul:all ; 1700:Deepak:all
+cab 220 then snacks 150 paid by Priya | 220:me:all ; 150:Priya:all
+जूस 90 और मैगी 120 प्रिया ने दिए | 90:me:all ; 120:Priya:all
+विला 9000 प्रिया ने स्कूटर 1000 राहुल ने बियर 700 दीपक ने | 9000:Priya:all ; 1000:Rahul:all ; 700:Deepak:all
+प्रिया ने टैक्सी के 400 दिए खाने के 950 दीपक ने दिए | 400:Priya:all ; 950:Deepak:all
+टोल 70 और पार्किंग 30 दोनों दीपक ने दिए | 70:Deepak:all ; 30:Deepak:all
+बियर 900 प्रिया के अलावा और पिज्जा 600 सबका | 900:me:me+Rahul+Deepak ; 600:me:all
+कॉफी दो सौ ऑटो सौ मूवी आठ सौ | 200:me:all ; 100:me:all ; 800:me:all
+दीपक ने पांच सौ की वाइन ली और राहुल ने तीन सौ का केक | 500:Deepak:all ; 300:Rahul:all
+दूध 60 फिर सब्जी 210 राहुल ने ली | 60:me:all ; 210:Rahul:all

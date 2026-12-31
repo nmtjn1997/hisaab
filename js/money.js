@@ -1,5 +1,7 @@
 // All amounts are integer paise. Rupees only exist at the UI edge.
 export const toPaise = (r) => Math.round(Number(r) * 100);
+// What people type in an amount box, in paise: "1,200", "₹1,200.50", "Rs. 500". Nothing readable is 0.
+export const readAmount = (v) => toPaise(parseFloat(String(v ?? '').replace(/rs\.?|[^\d.]/gi, '')) || 0);
 export const toRupees = (p) => p / 100;
 
 const nf0 = new Intl.NumberFormat('en-IN', { maximumFractionDigits: 0 });
@@ -50,7 +52,7 @@ export function allocate(total, weights) {
 }
 
 // split = { mode: 'equal'|'exact'|'percent'|'shares', parts: {pid: number} }
-// equal: parts value truthy = included. exact: paise. percent: 0-100. shares: weight.
+// equal: parts value = how many people this one counts as (1, or more for a couple or family). exact: paise. percent: 0-100. shares: weight.
 export function computeOwed(total, split) {
   const p = split.parts || {};
   if (split.mode === 'exact') {
@@ -64,7 +66,7 @@ export function computeOwed(total, split) {
     return allocate(total, w);
   }
   const w = {};
-  for (const k in p) if (p[k]) w[k] = 1;
+  for (const k in p) if (p[k]) w[k] = Math.max(1, Math.round(+p[k]) || 1);
   return allocate(total, w);
 }
 
@@ -82,6 +84,20 @@ export function balances(expenses) {
 }
 
 // Greedy min-transfers: biggest debtor pays biggest creditor. At most n-1 transfers.
+// Trip fund: people hand money to one holder, stored as payments marked `fund`. What the holder pays
+// or hands back after that comes out of it. Null when there is no fund.
+export function fundStatus(expenses) {
+  const live = expenses.filter((e) => !e.deleted), ins = live.filter((e) => e.fund).sort((a, b) => a.createdAt - b.createdAt);
+  if (!ins.length) return null;
+  const holder = Object.keys(ins[ins.length - 1].owed)[0];
+  const mine = ins.filter((e) => holder in e.owed), first = mine[0], day = new Date(first.date).setHours(0, 0, 0, 0);
+  const got = {};
+  for (const e of mine) for (const k in e.paid) got[k] = (got[k] || 0) + e.paid[k];
+  const spent = live.filter((e) => !e.fund && e.paid[holder] > 0 && e.date >= day && e.createdAt >= first.createdAt).reduce((s, e) => s + e.paid[holder], 0);
+  const total = Object.values(got).reduce((s, v) => s + v, 0);
+  return { holder, got, total, spent, left: total - spent };
+}
+
 export function simplify(bal) {
   const cr = [], dr = [];
   for (const k in bal) {

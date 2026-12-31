@@ -3,7 +3,7 @@
 // so a delete on one phone beats an older edit on another.
 
 // Ids become object keys and HTML attributes: word chars only, never a prototype key.
-const ID = /^(?!__proto__$|constructor$|prototype$)[\w:-]{1,40}$/;
+export const ID = /^(?!__proto__$|constructor$|prototype$)[\w:-]{1,40}$/;
 const CATS = new Set(['general', 'food', 'groceries', 'travel', 'fuel', 'home', 'fun', 'shopping', 'health', 'settle']);
 const MODES = new Set(['equal', 'exact', 'percent', 'shares', 'items']);
 const str = (s, n) => String(s ?? '').slice(0, n);
@@ -13,6 +13,15 @@ const idMap = (o, num = int) => {
   if (o && typeof o === 'object') for (const k in o) if (ID.test(k)) out[k] = num(o[k]);
   return out;
 };
+
+// Ticket or stay details on an expense. null: taken off on purpose. undefined: never had any, or the
+// phone runs a version that does not know them (see `carry`).
+function cleanTrip(t) {
+  if (t === null) return null;
+  if (t?.kind === 'stay') return { kind: 'stay', ref: str(t.ref, 20), in: int(t.in) || null, out: int(t.out) || null };
+  if (t?.kind !== 'flight') return undefined;
+  return { kind: 'flight', by: t.by === 'train' || t.by === 'bus' ? t.by : undefined, ref: str(t.ref, 20), legs: (Array.isArray(t.legs) ? t.legs : []).slice(0, 4).map((l) => ({ from: str(l?.from, 24), to: str(l?.to, 24), no: str(l?.no, 10), dep: int(l?.dep) || null, timed: !!l?.timed })) };
+}
 
 function cleanExpense(e) {
   if (!e || !ID.test(e.id)) return null;
@@ -28,6 +37,8 @@ function cleanExpense(e) {
     split: e.split && typeof e.split === 'object' ? { mode: MODES.has(e.split.mode) ? e.split.mode : 'exact', parts: idMap(e.split.parts, (v) => (Number.isFinite(+v) ? +v : 0)) } : { mode: 'exact', parts: {} },
     items: Array.isArray(e.items) ? e.items.slice(0, 100).map((i) => ({ name: str(i.name, 40), amount: int(i.amount), who: (Array.isArray(i.who) ? i.who : []).filter((w) => ID.test(w)).slice(0, 50) })) : null,
     note: str(e.note, 200),
+    trip: cleanTrip(e.trip),
+    fund: e.fund ? 1 : undefined,
     text: e.text ? str(e.text, 300) : undefined,
     deleted: !!e.deleted,
     repeat: e.repeat && (e.repeat.every === 'month' || e.repeat.every === 'week') ? { every: e.repeat.every, until: e.repeat.until ? int(e.repeat.until) : undefined } : null,
@@ -40,6 +51,7 @@ function cleanExpense(e) {
   };
 }
 
+export const CURS = new Set(['₹', '$', '€', '£', 'AED ', 'S$', '฿', '¥', 'Rp ', 'RM ', 'A$', 'C$', 'NPR ', 'LKR ']);
 /** Validate and trim untrusted group data. */
 export function cleanGroup(g) {
   if (!g || typeof g !== 'object') return { name: '', nameAt: 0, members: [], people: {}, expenses: {}, comments: {} };
@@ -61,9 +73,10 @@ export function cleanGroup(g) {
     if (!ID.test(id) || !c || !ID.test(c.eid || '') || !ID.test(c.by || '') || Object.keys(comments).length >= 5000) continue;
     comments[id] = { id, eid: c.eid, by: c.by, text: str(c.text, 300), deleted: !!c.deleted, createdAt: int(c.createdAt), updatedAt: int(c.updatedAt) };
   }
-  const CURS = new Set(['₹', '$', '€', '£', 'AED ', 'S$', '฿', '¥', 'Rp ', 'RM ', 'A$', 'C$', 'NPR ', 'LKR ']);
   const m = g.meta && typeof g.meta === 'object' ? g.meta : null;
-  const meta = m ? { removed: (Array.isArray(m.removed) ? m.removed : []).filter((x) => ID.test(x)).slice(0, 200), cur: CURS.has(m.cur) ? m.cur : null, budget: m.budget ? Math.max(0, int(m.budget)) : null, start: m.start ? int(m.start) : null, end: m.end ? int(m.end) : null, at: int(m.at) } : null;
+  // Absent weights mean a phone that does not know them, which is different from {} (nobody counts extra).
+  const weights = m?.weights && typeof m.weights === 'object' ? { weights: Object.fromEntries(Object.entries(idMap(m.weights)).filter(([, n]) => n > 1).map(([k, n]) => [k, Math.min(9, n)]).slice(0, 200)) } : {};
+  const meta = m ? { ...weights, removed: (Array.isArray(m.removed) ? m.removed : []).filter((x) => ID.test(x)).slice(0, 200), ...(m.gone ? { gone: Object.fromEntries(Object.entries(idMap(m.gone)).slice(0, 400)) } : {}), cur: [m.cur, m.cur + ' '].find((c) => CURS.has(c)) || null, budget: m.budget ? Math.max(0, int(m.budget)) : null, start: m.start ? int(m.start) : null, end: m.end ? int(m.end) : null, at: int(m.at) } : null;
   return {
     meta,
     comments,
@@ -75,6 +88,17 @@ export function cleanGroup(g) {
   };
 }
 
+const LATER = ['trip', 'fund']; // expense fields that older versions of the app drop without knowing
+const knows = (e) => LATER.filter((k) => e[k] !== undefined).length;
+/** Put back what an older phone dropped, so its sync or edit cannot wipe it for the whole group. Changes `inc`. */
+export function carry(stored, inc) {
+  for (const id in inc?.expenses || {}) {
+    const n = inc.expenses[id], s = stored?.expenses?.[id];
+    if (n && s) for (const k of LATER) if (n[k] === undefined && s[k] !== undefined) n[k] = s[k];
+  }
+  return inc;
+}
+
 // Total order on versions so every phone and the server pick the same winner: later time wins;
 // on an exact tie (two slow clocks), the editor id then the content decide. Never "first arrived".
 export function isNewer(y, x) {
@@ -82,6 +106,8 @@ export function isNewer(y, x) {
   if (!y) return false;
   const a = y.updatedAt || 0, b = x.updatedAt || 0;
   if (a !== b) return a > b;
+  const ka = knows(y), kb = knows(x); // same version, but one copy went through a phone that drops newer fields
+  if (ka !== kb) return ka > kb;
   const ea = y.editedBy || y.by || '', eb = x.editedBy || x.by || '';
   if (ea !== eb) return ea > eb;
   return canon(y) > canon(x);
@@ -91,6 +117,15 @@ export function isNewer(y, x) {
 const stable = (v) => (v && typeof v === 'object' ? (Array.isArray(v) ? `[${v.map(stable).join(',')}]` : `{${Object.keys(v).sort().filter((k) => v[k] !== undefined).map((k) => JSON.stringify(k) + ':' + stable(v[k])).join(',')}}`) : JSON.stringify(v ?? null));
 export const canon = (e) => stable(e && e.amount !== undefined ? cleanExpense(e) : e);
 const newer = (x, y) => (isNewer(y, x) ? y : x);
+
+// Who left and when: {pid: time}, negative when they were added back. Merged per person, apart
+// from the other settings, so an admin saving a budget cannot undo another admin's removal.
+export function mergeGone(a, b) {
+  const out = { ...(a || {}) };
+  for (const id in b || {}) if (Math.abs(b[id]) > Math.abs(out[id] || 0)) out[id] = b[id];
+  return out;
+}
+export const removedFrom = (list, gone) => [...new Set([...(list || []), ...Object.keys(gone)])].filter((id) => !(gone[id] < 0)).sort();
 
 export function mergeGroup(a, b) {
   if (!a) return b;
@@ -102,6 +137,11 @@ export function mergeGroup(a, b) {
   const comments = { ...(a.comments || {}) };
   for (const id in b.comments || {}) comments[id] = newer(comments[id], b.comments[id]);
   const named = (b.nameAt || 0) > (a.nameAt || 0) ? b : a;
-  const meta = (b.meta?.at || 0) > (a.meta?.at || 0) ? b.meta : a.meta || b.meta || null;
+  const top = (b.meta?.at || 0) > (a.meta?.at || 0) ? b.meta : a.meta || b.meta || null;
+  // App versions before `gone` send only the list. A newer list from one of them removes who is on it, also someone added back before.
+  const listed = (m, other) => m?.gone || (m && m.at > (other?.at || 0) ? Object.fromEntries(m.removed.filter((id) => !(other?.gone?.[id] > 0)).map((id) => [id, m.at])) : {});
+  const gone = mergeGone(listed(a.meta, b.meta), listed(b.meta, a.meta));
+  const weights = top?.weights || a.meta?.weights || b.meta?.weights;
+  const meta = top && { ...top, ...(weights ? { weights } : {}), gone, removed: removedFrom(top.removed, gone) };
   return { name: named.name || a.name || b.name, nameAt: named.nameAt || 0, members: [...new Set([...(a.members || []), ...(b.members || [])])], people, expenses, comments, meta };
 }

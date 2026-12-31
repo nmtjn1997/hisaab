@@ -15,21 +15,26 @@ run_for() {
   wait $pid 2>/dev/null
 }
 node tests/run.mjs
+# Every module the app loads must be in the offline list, or an installed app cannot start offline.
+for f in js/*.js; do grep -q "'$f'" sw.js || grep -q "$f" admin.html || { echo "$f is missing from SHELL in sw.js"; exit 1; }; done
 for f in js/*.js; do node --check "$f"; done
 v=$(date +%y%m%d%H%M)
 sed -i '' "s/^const VERSION = '.*';/const VERSION = 'h-$v';/" sw.js
 # The build a device reports in its stats is the same one the service worker caches.
 sed -i '' "s/^const VERSION = '.*';/const VERSION = 'h-$v';/" js/telemetry.js
 git add -A
-git commit -q --no-verify -m "${1:-Update}" -m "Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>" || true
+git commit -q --no-verify -m "${1:-Update}" -m "Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>" || true
 GH_TOKEN=$(printf 'protocol=https\nhost=github.com\n\n' | git credential fill | sed -n 's/^password=//p') git push -q origin main || echo "GitHub push failed (network); it goes out with the next deploy"
 out=$(mktemp -d)
 # Server: only when its code changed (worker/ or the shared merge/history logic), and never hang the deploy.
-wsum=$(cat worker/index.js worker/wrangler.toml js/merge.js js/history.js js/access.js js/webpush.js js/money.js js/auth.js | shasum | cut -c1-12)
+wsum=$(cat worker/index.js worker/wrangler.toml js/merge.js js/history.js js/access.js js/webpush.js js/money.js js/auth.js js/scrub.js | shasum | cut -c1-12)
 if [ "$wsum" != "$(cat .worker-sum 2>/dev/null)" ]; then
-  (cd worker && run_for 150 wrangler deploy) && echo "$wsum" > .worker-sum && echo "server deployed" || echo "server deploy skipped or failed"
+  # The app must never be newer than the server: an older server drops the fields it does not know.
+  (cd worker && run_for 150 wrangler deploy --var "SUM:$wsum") || true
+  if curl -s -m 20 https://hisaab-sync.backinstock.workers.dev/version | grep -q "$wsum"; then echo "$wsum" > .worker-sum; echo "server deployed"
+  else echo "Server NOT deployed, so the site was not published either. Run this again."; exit 1; fi
 fi
-rsync -a --exclude worker --exclude .git --exclude .claude --exclude tests --exclude scripts --exclude package.json ./ "$out/"
+scripts/site.sh "$out"
 # Cloudflare sometimes publishes but never answers this network; kill after 120s and check the live site instead.
 marker=$(sed -n "s/^const VERSION = '\(.*\)';/\1/p" sw.js)
 for proj in gethisaab hisaab; do

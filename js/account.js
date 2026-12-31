@@ -52,6 +52,13 @@ export function signOut() {
   try { google?.accounts?.id?.disableAutoSelect(); } catch {}
 }
 
+/** End every session of this account, this phone's too. A phone keeps the groups already on it. */
+export async function signOutAll() {
+  const r = await fetch(API + '/me/signout-all', { method: 'POST', headers: auth() });
+  if (!r.ok && r.status !== 401) throw new Error('Could not sign out the other phones. Try again.');
+  signOut();
+}
+
 /** Fetch the account copy and merge it into this phone. */
 export async function pull() {
   if (!signedIn()) return { ok: false };
@@ -59,7 +66,8 @@ export async function pull() {
   if (r.status === 401) { signOut(); return { ok: false, signedOut: true }; }
   if (!r.ok) return { ok: false };
   const d = await r.json();
-  if (d.data) S.replaceState(mergeState(S.state, d.data));
+  // Without the merge this phone must not take the new rev: its next upload would replace the account copy.
+  if (d.data && !S.replaceState(mergeState(S.state, d.data))) return { ok: false, error: 'Your account backup does not fit on this phone. Nothing was changed.' };
   S.state.settings.account = { ...account(), rev: d.rev, at: d.at };
   S.save();
   S.flush();
@@ -75,7 +83,7 @@ export async function push(retries = 2) {
   const a = account();
   const r = await fetch(API + '/me/backup', { method: 'PUT', headers: { ...auth(), 'Content-Type': 'application/json' }, body: JSON.stringify({ rev: a.rev || 0, data: backupPayload(S.state) }) });
   if (r.status === 401) { signOut(); return { ok: false, signedOut: true }; }
-  if (r.status === 409 && retries > 0) { await pull(); return push(retries - 1); }
+  if (r.status === 409 && retries > 0) { const p = await pull(); return p.ok ? push(retries - 1) : p; }
   if (r.status === 413) return { ok: false, error: 'Too much data to back up' };
   if (!r.ok) return { ok: false };
   const d = await r.json();

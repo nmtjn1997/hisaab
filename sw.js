@@ -1,12 +1,18 @@
-// Offline: stale-while-revalidate for the app shell and fonts. Bump VERSION on every deploy.
-const VERSION = 'h-2611131748';
-const SHELL = ['./', 'index.html', 'css/app.css', 'js/app.js', 'js/money.js', 'js/parse.js', 'js/store.js', 'js/share.js', 'js/receipt.js', 'js/icons.js', 'js/sync.js', 'js/merge.js', 'js/flags.js', 'js/repeat.js', 'js/fx.js', 'js/card.js', 'js/telemetry.js', 'js/history.js', 'js/search.js', 'js/access.js', 'js/push.js', 'js/account.js', 'js/sheets.js', 'js/google-id.js', 'js/backup.js', 'js/auth.js', 'js/push-key.js', 'js/webpush.js', 'flags.json', 'manifest.webmanifest', 'assets/icon.svg'];
+// Offline: the app's own files come from one release at a time and change only when a whole new release
+// has been stored (install below). Refreshing them one by one would mix two releases when the network
+// drops half way, and the app would not start offline. Everything else (fonts, flags.json) is shown
+// from the cache and refreshed behind. Bump VERSION on every deploy.
+const VERSION = 'h-2612310858';
+const SHELL = ['./', 'index.html', 'css/app.css', 'js/app.js', 'js/money.js', 'js/parse.js', 'js/store.js', 'js/share.js', 'js/receipt.js', 'js/voice.js', 'js/hindi.js', 'js/travel.js', 'js/icons.js', 'js/sync.js', 'js/merge.js', 'js/flags.js', 'js/repeat.js', 'js/fx.js', 'js/card.js', 'js/telemetry.js', 'js/scrub.js', 'js/history.js', 'js/search.js', 'js/access.js', 'js/push.js', 'js/account.js', 'js/sheets.js', 'js/google-id.js', 'js/backup.js', 'js/auth.js', 'js/push-key.js', 'js/webpush.js', 'flags.json', 'manifest.webmanifest', 'assets/icon.svg'];
+
+const WHOLE = new Set(SHELL.filter((f) => f !== 'flags.json').map((f) => new URL(f, self.registration.scope).href));
+const SHARED = 'hisaab-shared';
 
 self.addEventListener('install', (e) => {
-  e.waitUntil(caches.open(VERSION).then((c) => c.addAll(SHELL)).then(() => self.skipWaiting()));
+  e.waitUntil(caches.open(VERSION).then((c) => c.addAll(SHELL.map((f) => new Request(f, { cache: 'reload' })))).then(() => self.skipWaiting()));
 });
 self.addEventListener('activate', (e) => {
-  e.waitUntil(caches.keys().then((ks) => Promise.all(ks.filter((k) => k !== VERSION).map((k) => caches.delete(k)))).then(() => self.clients.claim()));
+  e.waitUntil(caches.keys().then((ks) => Promise.all(ks.filter((k) => k !== VERSION && k !== SHARED).map((k) => caches.delete(k)))).then(() => self.clients.claim()));
 });
 // Push: the server sends no content, so fetch the waiting messages from it and show them.
 const PUSH = 'https://hisaab-sync.backinstock.workers.dev/push/inbox';
@@ -30,12 +36,22 @@ self.addEventListener('notificationclick', (e) => {
 });
 self.addEventListener('fetch', (e) => {
   const u = new URL(e.request.url);
+  // "Share to Hisaab" from another app: keep the file on this phone, then open the add screen with it.
+  if (e.request.method === 'POST' && u.href === self.registration.scope + 'share') {
+    e.respondWith((async () => {
+      const f = (await e.request.formData()).get('file');
+      if (f) await (await caches.open(SHARED)).put('file', new Response(f, { headers: { 'Content-Type': f.type || 'application/octet-stream', 'X-Name': encodeURIComponent(f.name || '') } }));
+      return Response.redirect(self.registration.scope + '#/add?shared=1', 303);
+    })());
+    return;
+  }
   if (e.request.method !== 'GET') return;
   const ok = u.origin === location.origin || /fonts\.(googleapis|gstatic)\.com$/.test(u.hostname);
   if (!ok) return;
   e.respondWith(
     caches.open(VERSION).then(async (c) => {
       const hit = await c.match(e.request, { ignoreSearch: u.origin === location.origin });
+      if (hit && WHOLE.has(u.href.split(/[?#]/)[0])) return hit;
       const net = fetch(e.request).then((r) => { if (r.ok) c.put(e.request, r.clone()); return r; }).catch(() => hit);
       return hit || net;
     })

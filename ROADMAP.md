@@ -6,6 +6,18 @@ Worked top to bottom. Each shipped item moves to Done with the date.
 - End-to-end encryption for live groups (needs a decision: the server could no longer write tamper-proof edit history, since it cannot read changes; would move to signed client-side history).
 
 ## Done
+- 2026-12-31 Speak or type in Hindi (Settings > Features > Speak in Hindi).
+- 2026-12-31 Sign out on all phones, for a lost phone.
+- 2026-12-31 The exported backup includes bill photos; before, a restore lost them.
+- 2026-12-31 Trip fund: collect money with one person and see what is left. Fast taps between pages no longer show an error.
+- 2026-12-31 Couples and families: one name can count as 2 or more people in equal splits.
+- 2026-12-31 Bills, tickets and hotel bills from a photo, screenshot or PDF, with editable flight and stay details.
+- 2026-12-31 Trip helpers: Coming up card, split by nights, same expense check, whose turn to pay.
+- 2026-12-31 Simpler screens: short add form, four group tabs, grouped switches with Simple and Everything.
+
+- 2026-12-31 Mic rebuilt: phrases no longer repeat on Android, it waits while you allow the microphone, keeps the last words after Done, says why when it cannot listen (blocked, no mic, offline, nothing heard) with Try again and Type instead, stops on Escape, Back or leaving the app, and Done fills up before an automatic stop. "One fifty" is 150.
+- 2026-12-31 Removing people: a removed person can be added back, someone with settled expenses can be deleted, they no longer return after a sync or when another admin saves settings, and anyone removed who still owes stays listed under Balances. Undo on both.
+- 2026-12-31 An unsaved expense survives a reload (one day). The bill scanner script is checked against a fixed hash.
 
 - 2026-11-13 Google Sheets export. Share a group and pick Google Sheets: it makes a new sheet in your own Drive with the expense table, per-person columns, totals and who pays whom, amounts as real numbers so they add up. No Hisaab account needed; Google only ever grants access to the sheets Hisaab itself created.
 

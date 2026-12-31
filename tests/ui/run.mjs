@@ -1,0 +1,1197 @@
+// Browser tests for the mic and for removing people, in real Chrome with a scripted speech
+// engine. Nothing leaves the machine: the sync server is played by the same merge code.
+//   PLAYWRIGHT_CORE=/path/to/node_modules/playwright-core node tests/ui/run.mjs [name filter]
+import http from 'node:http';
+import { readFile } from 'node:fs/promises';
+import { createRequire } from 'node:module';
+import path from 'node:path';
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { mergeGroup, cleanGroup } from '../../js/merge.js';
+import * as sample from './samples.mjs';
+
+const { chromium } = createRequire(import.meta.url)(process.env.PLAYWRIGHT_CORE || 'playwright-core');
+const ROOT = path.resolve(import.meta.dirname, '../..');
+const TYPES = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.json': 'application/json', '.svg': 'image/svg+xml', '.png': 'image/png', '.jpg': 'image/jpeg', '.webmanifest': 'application/json' };
+const srv = http.createServer(async (q, r) => {
+  const p = path.join(ROOT, decodeURIComponent(new URL(q.url, 'http://x').pathname));
+  if (!p.startsWith(ROOT)) return r.writeHead(403).end();
+  try { const b = await readFile(p.endsWith('/') ? p + 'index.html' : p); r.writeHead(200, { 'Content-Type': TYPES[path.extname(p)] || 'text/html' }).end(b); } catch { r.writeHead(404).end(); }
+});
+await new Promise((ok) => srv.listen(0, '127.0.0.1', ok));
+const base = `http://127.0.0.1:${srv.address().port}/`;
+
+const T0 = 1700000000000;
+const person = (id, name) => ({ id, name, phone: '', upi: '', createdAt: T0, updatedAt: T0 });
+const named = (s, r = {}) => { for (const id in r) s.people[id].name = r[id]; return s; };
+const seed = (over = {}) => (over.newPhone ? { v: 1, me: null, people: {}, groups: {}, expenses: {}, comments: {}, history: {}, settings: { theme: 'dark', cur: '₹', persistAsked: true, flags: { telemetry: false } } } : over.bare ? { v: 1, me: 'me1', people: { me1: person('me1', over.meName || 'Namit') }, groups: {}, expenses: {}, comments: {}, history: {}, settings: { theme: 'dark', cur: '₹', persistAsked: true, flags: { telemetry: false } } } : {
+  v: 1, me: 'me1', lastGroup: 'g1', comments: {}, history: {},
+  people: Object.fromEntries([['me1', 'Namit'], ['dee1', 'Deepak'], ['pri1', 'Priya'], ['rah1', 'Rahul']].map(([i, n]) => [i, person(i, n)])),
+  groups: { g1: { id: 'g1', name: 'Goa', members: ['me1', 'dee1', 'pri1', 'rah1'], createdAt: T0, simplify: true, hue: 20, ...over.group } },
+  expenses: over.expenses || {}, settings: { theme: 'dark', cur: '₹', persistAsked: true, flags: { telemetry: false }, ...over.settings },
+});
+const exp = (id, paid, owed) => ({ id, gid: 'g1', kind: 'expense', desc: 'Lunch', amount: Object.values(paid)[0], date: T0, category: 'food', paid, owed, split: { mode: 'exact', parts: owed }, by: 'me1', createdAt: T0, updatedAt: T0 });
+
+// Scripted engine: the test decides when permission is granted and what is heard.
+const fakeSR = (opt) => {
+  window.__sr = { all: [], starts: 0, live: 0, opt };
+  class SR extends EventTarget {
+    start() {
+      const S = window.__sr;
+      if (this.on) throw new DOMException('already started', 'InvalidStateError');
+      this.on = true; S.starts++; S.live++; S.all.push(this); S.cur = this;
+      if (opt.error) setTimeout(() => { this.onerror?.({ error: opt.error }); this.fin(); }, 5);
+      else if (!opt.ask) setTimeout(() => this.begin(), 5);
+    }
+    begin() { this.onstart?.({}); this.onaudiostart?.({}); }
+    fin() { if (!this.on) return; this.on = false; window.__sr.live--; this.onend?.({}); }
+    stop() { window.__sr.stops = (window.__sr.stops || 0) + 1; if (opt.lateFinal) setTimeout(() => { this.say([[opt.lateFinal, true]]); this.fin(); }, 700); else setTimeout(() => this.fin(), 20); }
+    abort() { this.fin(); }
+    say(list, from = 0) {
+      const results = list.map(([t, f]) => Object.assign([].concat(t).map((x) => ({ transcript: x, confidence: 0.9 })), { isFinal: f }));
+      this.onresult?.({ resultIndex: from, results });
+    }
+  }
+  if (opt.none) { delete window.SpeechRecognition; delete window.webkitSpeechRecognition; Object.defineProperty(window, 'webkitSpeechRecognition', { value: undefined }); Object.defineProperty(window, 'SpeechRecognition', { value: undefined }); }
+  else { window.SpeechRecognition = SR; window.webkitSpeechRecognition = SR; }
+};
+
+const browser = await chromium.launch({ channel: 'chrome', headless: true });
+const only = process.argv[2];
+// Sample files, printed once by the same browser.
+const DAY = 864e5, inDays = (n) => new Date(Date.now() + n * DAY), noon = (d) => new Date(d).setHours(12, 0, 0, 0);
+const d1 = inDays(20), d2 = inDays(24), nice = (d) => d.toLocaleDateString('en-GB', { day: '2-digit', month: 'short', year: 'numeric' });
+const files = {};
+if (!only || /^file/.test(only)) {
+  const pg = await browser.newPage({ deviceScaleFactor: 2, viewport: { width: 780, height: 900 } });
+  const pdf = async (html) => { await pg.setContent(html); return pg.pdf({ width: '780px', height: '900px' }); };
+  files.flight = { name: 'ticket.pdf', mimeType: 'application/pdf', buffer: await pdf(sample.flight(nice(d1), nice(d2))) };
+  files.hotel = { name: 'invoice.pdf', mimeType: 'application/pdf', buffer: await pdf(sample.hotel(nice(d1), nice(d2))) };
+  // A page of its own: right after printing a PDF, Chrome can still draw this page in its print layout.
+  const flat = await browser.newPage({ deviceScaleFactor: 2, viewport: { width: 780, height: 900 } });
+  await flat.setContent(sample.hotel(nice(d1), nice(d2)));
+  const png = await flat.screenshot(); await flat.close();
+  files.shot = { name: 'Screenshot.png', mimeType: 'image/png', buffer: png };
+  files.scanned = { name: 'scan.pdf', mimeType: 'application/pdf', buffer: await pdf(`<body style="margin:0"><img style="width:780px" src="data:image/png;base64,${png.toString('base64')}">`) };
+  files.dinner = { name: 'dinner.pdf', mimeType: 'application/pdf', buffer: await pdf(sample.dinner) };
+  files.broken = { name: 'broken.pdf', mimeType: 'application/pdf', buffer: Buffer.from('not a pdf') };
+  await pg.close();
+}
+let pass = 0, fail = 0;
+const jobs = [];
+const t = (name, o, fn) => { if (!only || name.includes(only)) jobs.push(() => run(name, o, fn)); };
+async function run(name, o, fn) {
+  const ctx = await browser.newContext({ viewport: { width: 1100, height: 850 }, serviceWorkers: o.sw ? 'allow' : 'block' });
+  const server = { data: o.remote || null };
+  await ctx.route((u) => !u.href.startsWith(base), async (route) => {
+    const q = route.request();
+    if (o.net && /cdn\.jsdelivr\.net|tessdata/.test(q.url())) return route.continue(); // the readers themselves
+    if (!/\/g\/\w+$/.test(new URL(q.url()).pathname) || !o.live) return route.abort();
+    const b = q.postDataJSON();
+    server.data = b.data ? mergeGroup(server.data, cleanGroup(b.data)) : server.data || cleanGroup(null);
+    await route.fulfill({ json: { data: server.data, hist: [], denied: [], roles: { me: { pid: 'me1', admin: true }, admins: ['me1'], pending: [] } }, headers: { 'Access-Control-Allow-Origin': '*' } });
+  });
+  const page = await ctx.newPage();
+  page.setDefaultTimeout(5000);
+  const errs = [];
+  page.on('pageerror', (e) => { if (!o.noise?.test(e.message)) errs.push(e.message); });
+  await page.clock.install();
+  // OLD=1: what an iPhone on iOS 15.0 does not have.
+  if (process.env.OLD) await page.addInitScript(() => { for (const k of ['at', 'findLast', 'findLastIndex', 'toSorted', 'toReversed']) { delete Array.prototype[k]; } delete String.prototype.at; delete Object.hasOwn; for (const k of ['structuredClone', 'CompressionStream', 'DecompressionStream', 'BroadcastChannel']) delete window[k]; delete AbortSignal.timeout; delete CanvasRenderingContext2D.prototype.roundRect; delete HTMLElement.prototype.inert; });
+  await page.addInitScript(fakeSR, o.sr || {});
+  await page.addInitScript((s) => { if (location.protocol === 'about:' || sessionStorage.seeded) return; sessionStorage.seeded = 1; if (!localStorage.getItem('hisaab:v1')) localStorage.setItem('hisaab:v1', s); }, JSON.stringify(named(seed(o), o.rename)));
+  try {
+    await page.goto(base + (o.at || '#/g/g1'));
+    await page.waitForSelector(o.ready || '#nav a, #smart, #join', { timeout: 5000 });
+    const h = {
+      page, server,
+      say: (l, i) => page.evaluate(([a, b]) => window.__sr.cur.say(a, b), [l, i]),
+      tick: (ms) => page.clock.runFor(ms),
+      open: () => page.locator('.listen').count(),
+      state: async () => { await page.clock.runFor(300); return page.evaluate(() => JSON.parse(localStorage.getItem('hisaab:v1'))); },
+      mic: async () => { await page.locator('[data-mic], [data-act=speak]').first().click(); await page.clock.runFor(50); },
+      names: () => page.locator('.prow .t').allInnerTexts(),
+    };
+    let late; await Promise.race([fn(h), new Promise((_, no) => { late = setTimeout(() => no(new Error('stuck for 3 minutes')), 180000); })]).finally(() => clearTimeout(late));
+    assert.equal(errs.join(' ; '), '', 'page errors: ' + errs.join(' ; '));
+    pass++; console.log('ok   ' + name);
+  } catch (e) {
+    fail++; console.log('FAIL ' + name + '\n       ' + String(e.message).split('\n').slice(0, 3).join(' | ').slice(0, 260));
+    if (process.env.SHOT) await page.screenshot({ path: path.join(process.env.SHOT, name.replace(/\W+/g, '-') + '.png') }).catch(() => {});
+  }
+  await ctx.close();
+}
+
+// ---------- removing people ----------
+const M = '#/g/g1/members';
+const removePriya = async ({ page }) => {
+  await page.getByLabel('Options for Priya').click();
+  await page.locator('[data-x=rm]').click();
+  await page.locator('.sheet [data-ok]').click();
+};
+t('people: remove from group, still gone after reload', { at: M }, async (h) => {
+  await removePriya(h);
+  assert.ok(!(await h.names()).some((n) => n.includes('Priya')));
+  await h.state(); await h.page.reload(); await h.page.waitForSelector('.prow');
+  assert.ok(!(await h.names()).some((n) => n.includes('Priya')));
+});
+t('people: a removed person can be added back from the chips', { at: M }, async (h) => {
+  await removePriya(h);
+  await h.page.waitForTimeout(300); // a second tap within 250 ms counts as a double tap
+  await h.page.locator('[data-act=addMember][data-id=pri1]').click();
+  assert.ok((await h.names()).some((n) => n.includes('Priya')));
+});
+t('people: a removed person can be added back by typing the name', { at: M }, async (h) => {
+  await removePriya(h);
+  await h.page.locator('#addm input').fill('Priya'); await h.page.locator('#addm button').click();
+  assert.ok((await h.names()).some((n) => n.includes('Priya')));
+});
+t('people: removed person with a balance is still listed under Balances', { at: M, expenses: { e1: exp('e1', { me1: 10000 }, { me1: 5000, pri1: 5000 }) } }, async (h) => {
+  await removePriya(h);
+  await h.page.goto(base + '#/g/g1/balances');
+  await h.page.waitForSelector('.seg [aria-current=page]:has-text("Balances")');
+  assert.match(await h.page.locator('#view .list').first().innerText(), /Priya/);
+});
+t('people: deleting someone with settled expenses works', { at: '#/p/pri1', expenses: { e1: exp('e1', { me1: 10000 }, { me1: 10000, pri1: 0 }) } }, async (h) => {
+  await h.page.locator('[data-act=editPerson]').first().click();
+  await h.page.locator('[data-del]').click();
+  await h.page.locator('.sheet [data-ok]').click({ timeout: 1500 });
+  const s = await h.state();
+  assert.equal(s.people.pri1.deleted, true);
+});
+const shared = { name: 'Goa', nameAt: T0, members: ['ana1', 'dee1', 'pri1'], people: { ana1: { name: 'Ana' }, dee1: { name: 'Deepak' }, pri1: { name: 'Priya' } }, expenses: {}, meta: { removed: ['pri1'], gone: { pri1: T0 + 5 }, at: T0 + 5 } };
+for (const as of ['', 'pri1']) t(`people: the invite page does not offer someone who was removed${as ? ', and tells them so' : ''}`, { at: `#/join/gx~${'k'.repeat(24)}${as ? '?as=' + as : ''}`, live: true, remote: shared }, async (h) => {
+  await h.page.waitForSelector('#who .chip');
+  assert.deepEqual((await h.page.locator('#who .chip').allInnerTexts()).map((x) => x.split('\n').pop().trim()), ['Ana', 'Deepak']);
+  assert.match(await h.page.locator('.hero').innerText(), /2 people/);
+  assert.equal(/Priya was removed/.test(await h.page.locator('#view').innerText()), !!as);
+});
+t('people: a person deleted from the People page stays deleted after a live sync', { at: M, live: true, group: { live: { key: 'k'.repeat(24), map: {}, admin: true } } }, async (h) => {
+  await h.tick(3000); await h.page.waitForTimeout(300); // the group is on the server first
+  assert.ok(h.server.data?.people?.pri1, 'server has the group');
+  await h.page.goto(base + '#/p/pri1'); await h.page.waitForSelector('[data-act=editPerson]');
+  await h.page.locator('[data-act=editPerson]').first().click();
+  await h.page.locator('[data-del]').click();
+  const ok = h.page.locator('.sheet [data-ok]'); if (await ok.count()) await ok.click();
+  for (let i = 0; i < 4; i++) { await h.tick(5000); await h.page.waitForTimeout(150); }
+  const s = await h.state();
+  assert.equal(s.people.pri1.deleted, true, 'person came back');
+  await h.page.goto(base + M); await h.page.waitForSelector('.prow');
+  assert.ok(!(await h.names()).some((n) => n.includes('Priya')), 'back in the group');
+});
+
+// ---------- mic ----------
+t('mic: Android repeats every phrase as a growing final, text is written once', {}, async (h) => {
+  await h.mic();
+  await h.say([['petrol', true]]);
+  await h.say([['petrol', true], ['petrol 100', true]]);
+  await h.say([['petrol', true], ['petrol 100', true], ['petrol 100 paid by Deepak', true]]);
+  assert.equal((await h.page.locator('.listen .said').innerText()).trim(), 'petrol 100 paid by Deepak');
+});
+t('mic: waits while the browser asks for permission', { sr: { ask: true } }, async (h) => {
+  await h.mic(); await h.tick(25000);
+  assert.equal(await h.open(), 1);
+  assert.match(await h.page.locator('.listen').innerText(), /allow/i);
+});
+t('mic: says so when nothing was heard, and Try again listens', {}, async (h) => {
+  await h.mic(); await h.tick(15000);
+  assert.equal(await h.open(), 1);
+  assert.match(await h.page.locator('.listen').innerText(), /did not hear/i);
+  await h.page.getByRole('button', { name: 'Try again' }).click(); await h.tick(50);
+  await h.say([['chai 50', true]]);
+  assert.match(await h.page.locator('.listen .said').innerText(), /chai 50/);
+});
+t('mic: blocked microphone explains the fix and offers typing', { sr: { error: 'not-allowed' } }, async (h) => {
+  await h.mic(); await h.tick(500);
+  assert.match(await h.page.locator('.listen').innerText(), /blocked/i);
+  await h.page.getByRole('button', { name: 'Type instead' }).click(); await h.tick(500);
+  await h.page.waitForSelector('#smart');
+  assert.equal(await h.open(), 0);
+});
+t('mic: no microphone does not restart forever', { sr: { error: 'audio-capture' } }, async (h) => {
+  await h.mic(); await h.tick(5000);
+  assert.ok((await h.page.evaluate(() => window.__sr.starts)) <= 1, 'kept restarting');
+  assert.match(await h.page.locator('.listen').innerText(), /no microphone/i);
+});
+t('mic: the last words that arrive after Done are kept', { sr: { lateFinal: 'dinner 1200 paid by Rahul' } }, async (h) => {
+  await h.mic(); await h.say([['dinner 1200', false]]);
+  await h.page.getByRole('button', { name: 'Done' }).click();
+  await h.tick(2000); await h.page.waitForSelector('#smart');
+  assert.equal(await h.page.locator('#smart').inputValue(), 'dinner 1200 paid by Rahul');
+});
+t('mic: Escape closes it and releases the microphone', {}, async (h) => {
+  await h.mic(); await h.page.keyboard.press('Escape'); await h.tick(200);
+  assert.equal(await h.open(), 0);
+  assert.equal(await h.page.evaluate(() => window.__sr.live), 0);
+});
+t('mic: going back closes it and releases the microphone', { at: '#/' }, async (h) => {
+  await h.page.goto(base + '#/g/g1'); await h.page.waitForSelector('[data-mic]');
+  await h.mic(); await h.page.goBack(); await h.tick(500);
+  assert.equal(await h.open(), 0);
+  assert.equal(await h.page.evaluate(() => window.__sr.live), 0);
+});
+t('mic: keeps the words when the engine restarts by itself', {}, async (h) => {
+  await h.mic(); await h.say([['petrol', false]]);
+  await h.page.evaluate(() => window.__sr.cur.fin()); await h.tick(400);
+  await h.say([['100 paid by Deepak', true]]);
+  assert.equal((await h.page.locator('.listen .said').innerText()).trim(), 'petrol 100 paid by Deepak');
+});
+const drop = (h) => h.page.evaluate(() => { const r = window.__sr.cur; r.onerror?.({ error: 'network' }); r.fin(); });
+t('mic: a short network drop in the middle of a sentence keeps listening', {}, async (h) => {
+  await h.mic(); await h.say([['dinner 1200', true]]); await drop(h);
+  assert.equal(await h.open(), 1, 'the mic closed'); assert.match(await h.page.locator('.listen').innerText(), /dinner 1200[\s\S]*Reconnecting/i);
+  await h.tick(700); await h.say([['paid by Rahul', true]]);
+  assert.match(await h.page.locator('.listen .said').innerText(), /dinner 1200 paid by Rahul/i);
+  assert.doesNotMatch(await h.page.locator('.listen').innerText(), /Reconnecting/);
+  await h.tick(6000); await h.page.waitForSelector('#smart'); assert.match(await h.page.locator('#form').innerText(), /Rahul/);
+  assert.equal(await h.page.evaluate(() => window.__sr.live), 0);
+});
+t('mic: when the network stays away it keeps the words and says it was cut off', {}, async (h) => {
+  await h.mic(); await h.say([['dinner 1200', true]]);
+  for (let i = 0; i < 8 && await h.open(); i++) { await drop(h); await h.tick(1700); }
+  assert.equal(await h.open(), 0); assert.equal(await h.page.locator('#amt').inputValue(), '1200');
+  assert.match(await h.page.locator('body').innerText(), /Internet dropped/);
+  assert.equal(await h.page.evaluate(() => window.__sr.live), 0);
+});
+t('mic: a reconnect that never starts gives up and keeps the words', {}, async (h) => {
+  await h.mic(); await h.say([['dinner 1200', true]]); await h.page.evaluate(() => { window.__sr.opt.ask = true; }); await drop(h);
+  if (process.env.SHOT) await h.page.screenshot({ path: path.join(process.env.SHOT, 'reconnecting.png') });
+  await h.tick(5000); assert.equal(await h.open(), 0); assert.equal(await h.page.locator('#amt').inputValue(), '1200');
+});
+t('mic: Done while reconnecting keeps the words', {}, async (h) => {
+  await h.mic(); await h.say([['dinner 1200', true]]); await drop(h);
+  await h.page.locator('.listen [data-d]').click(); await h.tick(50);
+  assert.equal(await h.open(), 0); assert.equal(await h.page.locator('#amt').inputValue(), '1200'); await h.tick(3000);
+  assert.equal(await h.page.evaluate(() => window.__sr.live), 0);
+});
+// The phone locks, a call comes in, or another app opens.
+const away = (h, on) => h.page.evaluate((v) => { Object.defineProperty(document, 'visibilityState', { configurable: true, value: v }); document.dispatchEvent(new Event('visibilitychange')); }, on ? 'hidden' : 'visible');
+const bodyText = (h) => h.page.locator('body').innerText();
+t('mic: the blocked help is still there after a visit to the phone settings, and Try again listens', { sr: { error: 'not-allowed' } }, async (h) => {
+  await h.mic(); await h.tick(300);
+  await away(h, true); await h.tick(20000); await away(h, false); await h.tick(100);
+  assert.match(await bodyText(h), /The microphone is blocked/);
+  await h.page.evaluate(() => { window.__sr.opt.error = null; });
+  await h.page.locator('.listen [data-again]').click(); await h.tick(300);
+  await h.say([['dinner 1200', true]]); assert.match(await h.page.locator('.listen .said').innerText(), /dinner 1200/);
+});
+t('mic: leaving in the middle of a sentence keeps the words, turns the mic off and says so on return', {}, async (h) => {
+  await h.mic(); await h.say([['dinner 1200 paid by', false]]);
+  await away(h, true); await h.tick(20000);
+  assert.equal(await h.open(), 0); assert.equal(await h.page.evaluate(() => window.__sr.live), 0);
+  await away(h, false); await h.tick(100);
+  assert.equal(await val(h.page, '#amt'), '1200');
+  assert.match(await bodyText(h), /Listening stopped when you left/);
+});
+t('mic: leaving before saying anything turns the mic off and says so on return', {}, async (h) => {
+  await h.mic(); await away(h, true); await h.tick(20000);
+  assert.equal(await h.page.evaluate(() => window.__sr.live), 0);
+  await away(h, false); await h.tick(100); assert.match(await bodyText(h), /Listening stopped when you left/);
+});
+t('mic: leaving after Done says nothing about it', {}, async (h) => {
+  await h.mic(); await h.say([['dinner 1200', true]]); await h.page.locator('.listen [data-d]').click();
+  await away(h, true); await h.tick(3000); await away(h, false); await h.tick(100);
+  assert.equal(await val(h.page, '#amt'), '1200'); assert.doesNotMatch(await bodyText(h), /Listening stopped/);
+});
+t('mic: picks the alternative that names someone in the group', {}, async (h) => {
+  await h.mic(); await h.say([[['dinner 1200 paid by the park', 'dinner 1200 paid by Deepak'], true]]);
+  assert.match(await h.page.locator('.listen .said').innerText(), /Deepak/);
+});
+t('mic: without speech support it opens typing', { sr: { none: true } }, async (h) => {
+  await h.mic(); await h.tick(500);
+  await h.page.waitForSelector('#smart', { timeout: 2000 });
+});
+t('mic: finishes by itself and fills the expense', {}, async (h) => {
+  await h.mic(); await h.say([['dinner 1200 paid by Rahul split equally with everyone', true]]);
+  await h.tick(5000); await h.page.waitForSelector('#smart', { timeout: 3000 });
+  assert.match(await h.page.locator('#smart').inputValue(), /dinner 1200/);
+});
+
+t('add: an unsaved expense survives a reload, and is gone once saved', { at: '#/add?g=g1' }, async (h) => {
+  await h.page.locator('#smart').fill('dinner 1200 paid by Rahul'); await h.tick(2600);
+  await h.page.reload(); await h.page.waitForSelector('#smart'); await h.tick(400);
+  assert.equal(await h.page.locator('#smart').inputValue(), 'dinner 1200 paid by Rahul');
+  await h.page.locator('#save').click(); await h.tick(500);
+  assert.equal(await h.page.evaluate(() => localStorage.getItem('hisaab:draft')), null);
+});
+t('people: editing an old expense does not bring a removed person back', { at: M, expenses: { e1: exp('e1', { me1: 10000 }, { me1: 5000, pri1: 5000 }) } }, async (h) => {
+  await removePriya(h);
+  await h.page.goto(base + '#/e/e1/edit'); await h.page.waitForSelector('#save'); await h.page.locator('#save').click();
+  assert.deepEqual((await h.state()).groups.g1.removed, ['pri1']);
+});
+t('people: naming someone who was removed warns before saving adds them back', { at: '#/add?g=g1', group: { removed: ['pri1'], gone: { pri1: T0 + 1 }, metaAt: T0 + 1 } }, async (h) => {
+  await h.page.locator('#smart').fill('dinner 1200 paid by Rahul'); await h.tick(2600); assert.doesNotMatch(await h.page.locator('#view').innerText(), /was removed/);
+  await h.page.locator('#smart').fill('dinner 1200 paid by Priya'); await h.tick(2600);
+  assert.match(await h.page.locator('#view').innerText(), /Priya was removed from this group. Saving adds them back/);
+  if (process.env.SHOT) await h.page.screenshot({ path: path.join(process.env.SHOT, 'back.png'), fullPage: true });
+  await h.page.locator('#save').click(); assert.deepEqual((await h.state()).groups.g1.removed, []);
+});
+for (const [who, extra] of [['in the group', {}], ['removed from the group', { group: { removed: ['pri1'], gone: { pri1: T0 + 1 }, metaAt: T0 + 1 } }]]) t(`add: paid back by someone ${who} is a payment and settles the debt`, { at: '#/add?g=g1', expenses: { e1: exp('e1', { me1: 10000 }, { me1: 5000, pri1: 5000 }) }, ...extra }, async (h) => {
+  await h.page.locator('#smart').fill('Priya paid me back 20'); await h.tick(2600);
+  assert.match(await h.page.locator('#view').innerText(), /Payment[\s\S]*Paid by\s+Priya[\s\S]*Paid to\s+You/);
+  await h.page.locator('#amt').fill('50'); await h.tick(300);
+  if (process.env.SHOT) await h.page.screenshot({ path: path.join(process.env.SHOT, 'payback.png') });
+  await h.page.locator('#save').click(); const s = await h.state(), pay = Object.values(s.expenses).find((e) => e.id !== 'e1');
+  assert.deepEqual([pay.kind, pay.category, pay.paid, pay.owed, s.groups.g1.removed || [], Object.keys(s.people).length], ['settle', 'settle', { pri1: 5000 }, { me1: 5000 }, extra.group?.removed || [], 4]);
+});
+const MONTH = 31 * DAY;
+const rent = (payer) => ({ r1: { ...exp('r1', { [payer]: 30000 }, { me1: 10000, dee1: 10000, pri1: 10000 }), desc: 'Rent', date: Date.now() - 1.5 * MONTH, split: { mode: 'equal', parts: { me1: 1, dee1: 1, pri1: 1 } }, repeat: { every: 'month' } } });
+const copies = (s) => Object.values(s.expenses).filter((e) => e.repeatOf === 'r1');
+const left = { removed: ['pri1'], gone: { pri1: T0 + 1 }, metaAt: T0 + 1 };
+t('people: someone who left is not charged when an expense repeats', { at: '#/g/g1', expenses: rent('me1'), group: left }, async (h) => {
+  const [c, ...more] = copies(await h.state()); assert.equal(more.length, 0);
+  assert.deepEqual([c.amount, c.owed, c.split.parts], [30000, { me1: 15000, dee1: 15000 }, { me1: 1, dee1: 1 }]);
+});
+t('people: a repeating expense paid by someone who left stops, and says why', { at: '#/e/r1', expenses: rent('pri1'), group: left }, async (h) => {
+  assert.equal(copies(await h.state()).length, 0);
+  assert.match(await h.page.locator('#view').innerText(), /Priya left/);
+});
+t('people: removing someone says what happens to their repeating expenses', { at: M, expenses: rent('me1') }, async (h) => {
+  await h.page.getByLabel('Options for Priya').click(); await h.page.locator('[data-x=rm]').click();
+  assert.match(await h.page.locator('.sheet').innerText(), /Rent/);
+});
+
+// ---------- editing by voice or text ----------
+// The pills as read by the user: what the app says it understood.
+const pillsIn = ({ page }, box) => page.locator(`${box} .pl`).evaluateAll((els) => els.map((e) => e.textContent.replace(/\s+/g, ' ').trim()));
+for (const [first, then] of [['dinner 1200 paid by Rahul', 'remove Priya'], ['dinner 1200 with Priya', 'plus 50 tip'], ['', 'cab 300 paid by Deepak'], ['dinner 1200 paid by Rahul', 'scratch that lunch 200'], ['dinner 1200 with Amit', 'rename Amit to Neha'], ['dinner 1200', 'monthly']]) t(`mic: the live view matches the form, "${then}" after "${first}"`, { at: '#/add?g=g1' }, async (h) => {
+  if (first) { await h.page.locator('#smart').fill(first); await h.tick(2600); }
+  await h.mic(); await h.say([[then, true]]); const live = await pillsIn(h, '.listen');
+  await h.page.getByRole('button', { name: 'Done' }).click(); await h.tick(2600);
+  assert.deepEqual(live, await pillsIn(h, '#pv'));
+});
+{
+  // Rahul paid 900 for a villa, shared with Priya: a note, a category, a date and a monthly repeat.
+  const D3 = Date.now() - 3 * DAY;
+  const saved = { ...exp('e1', { rah1: 90000 }, { rah1: 45000, pri1: 45000 }), split: { mode: 'equal', parts: { rah1: 1, pri1: 1 } }, repeat: { every: 'month' }, desc: 'Villa', category: 'rent', note: 'keys with guard', date: D3 };
+  const same = { amount: 90000, paid: { rah1: 90000 }, owed: { rah1: 45000, pri1: 45000 }, repeat: { every: 'month' }, desc: 'Villa', category: 'rent', note: 'keys with guard', date: D3 };
+  const cases = [
+    ['actually 1000', '', { amount: 100000, paid: { rah1: 100000 }, owed: null }],
+    ['paid by Priya', '', { paid: { pri1: 90000 } }],
+    ['plus 50 tip', '', { amount: 95000, paid: { rah1: 95000 }, owed: null }],
+    ['call it hotel', '', { desc: 'Hotel', category: null }],
+    ['split equally with everyone', '', { owed: { me1: 22500, dee1: 22500, pri1: 22500, rah1: 22500 } }],
+    ['only me and Rahul', '', { owed: { me1: 45000, rah1: 45000 } }],
+    ['paid by Priya', 'villa 900 paid by Rahul', { paid: { pri1: 90000 } }],
+    ['actually 1000', 'villa 800 paid by me', { amount: 100000, paid: { rah1: 100000 }, owed: null }],
+    ['scratch that actually 300', 'villa 900 paid by Rahul', { amount: 30000, paid: { rah1: 30000 }, owed: null }],
+    ['call it dinner', '', { desc: 'Dinner', category: 'food' }],
+    ['remove Priya', '', { owed: { rah1: 90000 } }],
+    ['add Deepak', '', { owed: { rah1: 30000, pri1: 30000, dee1: 30000 } }],
+    ['yesterday', '', { date: null }],
+  ];
+  for (const how of ['spoken', 'typed']) for (const [words, text, change] of cases) {
+    if (how === 'typed' && /scratch/.test(words)) continue;
+    t(`edit: "${words}" ${how}${text ? ' after earlier words' : ''} changes only that`, { at: '#/e/e1/edit', expenses: { e1: { ...saved, ...(text ? { text } : {}) } } }, async (h) => {
+      let live;
+      const tapNamed = async (box) => { const m = (await h.page.locator(box).innerText()).match(/[Tt]ap (Add|Done|Save changes)/); if (m) assert.ok(await h.page.locator(box === '.listen' ? '.listen button' : '#save').filter({ hasText: m[1] }).count(), `the hint says ${m[0]}`); };
+      if (how === 'typed') { await h.page.locator('#smart').fill([text, words].filter(Boolean).join(', ')); await h.tick(300); live = await pillsIn(h, '#pv'); await h.tick(2600); }
+      else { await h.mic(); await h.say([[words, true]]); live = await pillsIn(h, '.listen'); await tapNamed('.listen'); if (process.env.SHOT) { await h.page.waitForTimeout(700); await h.page.screenshot({ path: path.join(process.env.SHOT, 'editmic.png') }); } await h.page.getByRole('button', { name: 'Done' }).click(); await h.tick(2600); await h.page.waitForTimeout(300); }
+      await tapNamed('#pv');
+      assert.deepEqual(live, await pillsIn(h, '#pv'), 'the live view differs from the form');
+      if (await h.page.locator('#save').isDisabled()) throw new Error('Save is off: ' + (await h.page.locator('#view').innerText()).slice(-200).replace(/\n/g, ' '));
+      await h.page.locator('#save').click(); await h.tick(300);
+      const es = Object.values((await h.state()).expenses).filter((e) => !e.deleted), e = es.find((x) => x.id === 'e1'), want = { ...same, ...change };
+      const off = Object.keys(want).filter((k) => want[k] !== null && JSON.stringify(Object.entries(Object(e[k])).sort()) + (typeof e[k] === 'object' ? '' : e[k]) !== JSON.stringify(Object.entries(Object(want[k])).sort()) + (typeof want[k] === 'object' ? '' : want[k]));
+      const got = off.map((k) => `${k} ${JSON.stringify(e[k])}`);
+      if (words === 'yesterday' && new Date(e.date).toDateString() !== new Date(await h.page.evaluate(() => Date.now() - 864e5)).toDateString()) got.push('date ' + new Date(e.date).toDateString());
+      if (es.length !== 1) got.push(`${es.length} expenses`);
+      if (Object.values(e.owed).reduce((a, b) => a + b) !== e.amount) got.push('shares do not add up');
+      assert.equal(got.join('; '), '');
+    });
+  }
+  t('edit: the clear button empties the words and keeps the saved expense', { at: '#/e/e1/edit', expenses: { e1: { ...saved, text: 'villa 900 paid by Rahul' } } }, async (h) => {
+    await h.page.getByLabel('Clear', { exact: true }).click(); await h.tick(300); assert.equal(await h.page.locator('#smart').inputValue(), '');
+    await h.page.locator('#save').click(); const es = (await h.state()).expenses;
+    assert.deepEqual([Object.keys(es), es.e1.amount, es.e1.paid, es.e1.desc], [['e1'], 90000, { rah1: 90000 }, 'Villa']);
+  });
+  t('edit: changing a word in place changes that field, hand-set ones stay', { at: '#/add?g=g1' }, async (h) => {
+    await h.page.locator('#smart').fill('dinner 800 paid by Rahul'); await h.tick(2600);
+    await h.page.locator('#desc').fill('Thalassa'); await h.page.locator('#amt').fill('850'); await h.tick(300);
+    await h.page.locator('#smart').fill('dinner 800 paid by Priya'); await h.tick(2600); await h.page.locator('#save').click();
+    const [e] = Object.values((await h.state()).expenses); assert.deepEqual([e.desc, e.amount, e.paid], ['Thalassa', 85000, { pri1: 85000 }]);
+  });
+}
+
+// ---------- colour contrast (WCAG AA: 4.5, large text 3) ----------
+const faintText = () => {
+  const cv = Object.assign(document.createElement('canvas'), { width: 1, height: 1 }).getContext('2d', { willReadFrequently: true });
+  const rgba = (c) => { cv.clearRect(0, 0, 1, 1); cv.fillStyle = c; cv.fillRect(0, 0, 1, 1); const d = cv.getImageData(0, 0, 1, 1).data; return [d[0], d[1], d[2], d[3] / 255]; };
+  const over = (f, b) => [0, 1, 2].map((i) => f[i] * f[3] + b[i] * (1 - f[3])).concat(1);
+  const lum = (c) => { const [r, g, b] = c.map((v) => { v /= 255; return v <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4; }); return 0.2126 * r + 0.7152 * g + 0.0722 * b; };
+  document.getAnimations().forEach((x) => { try { x.finish(); } catch { x.cancel(); } });
+  const out = {};
+  for (const el of document.body.querySelectorAll('*')) {
+    const own = [...el.childNodes].filter((n) => n.nodeType === 3).map((n) => n.data).join('').trim() || (el.matches('input,textarea') && (el.value || el.placeholder));
+    if (!own || !/[\p{L}\p{N}]/u.test(own) || !el.checkVisibility({ opacityProperty: true, visibilityProperty: true }) || el.closest('.sr, :disabled, [inert], option') || !el.getClientRects().length) continue;
+    const chain = []; let alpha = 1, painted = false;
+    for (let e = el; e; e = e.parentElement) { const c = getComputedStyle(e); alpha *= +c.opacity; if (c.backgroundImage !== 'none') painted = true; const b = rgba(c.backgroundColor); chain.push(b); if (b[3] === 1) break; }
+    if (painted) continue; // a gradient or picture behind: judged by eye
+    const bg = chain.reverse().reduce((b, f) => over(f, b), [0, 0, 0, 1]), cs = getComputedStyle(el, el.matches('input,textarea') && !el.value ? '::placeholder' : null);
+    const f = rgba(cs.color); f[3] *= alpha * (el.matches('input,textarea') && !el.value ? +cs.opacity : 1);
+    const [x, y] = [lum(over(f, bg)), lum(bg)].sort((m, n) => n - m), ratio = (x + 0.05) / (y + 0.05);
+    const px = parseFloat(cs.fontSize), need = px >= 24 || (px >= 18.66 && +cs.fontWeight >= 700) ? 3 : 4.5;
+    if (ratio < need) out[`${el.tagName.toLowerCase()}.${String(el.className).split(' ').join('.')} "${String(own).slice(0, 24)}"`] = +ratio.toFixed(2);
+  }
+  return out;
+};
+{
+  const es = { e1: exp('e1', { me1: 90000 }, { me1: 45000, pri1: 45000 }), e2: { ...exp('e2', { rah1: 60000 }, { me1: 20000, dee1: 20000, rah1: 20000 }), desc: 'Cab', category: 'transport' } };
+  const pages = ['#/', '#/g/g1', '#/g/g1/balances', '#/g/g1/people', '#/people', '#/p/pri1', '#/e/e1', '#/e/e1/edit', '#/add?g=g1', '#/settings', 'said', 'mic'];
+  for (const theme of ['dark', 'light']) t(`contrast: every text is readable, ${theme}`, { at: '#/', expenses: es, settings: { theme } }, async (h) => {
+    const bad = [];
+    for (const pg of pages) {
+      await h.page.goto(base + (pg[0] === '#' ? pg : '#/add?g=g1')); await h.tick(500); await h.page.waitForTimeout(150);
+      if (pg === 'said') { await h.page.locator('#smart').fill('dinner 1200 paid by Priya with Amit'); await h.tick(2600); }
+      if (pg === 'mic') { await h.mic(); await h.say([['dinner 1200 paid by Priya', true]]); }
+      if (process.env.SHOT) await h.page.screenshot({ path: path.join(process.env.SHOT, `c-${theme}-${pg.replace(/\W+/g, '_')}.png`) });
+      for (const [k, v] of Object.entries(await h.page.evaluate(faintText))) bad.push(`${pg} ${k} ${v}`);
+    }
+    if (process.env.LIST) console.log(bad.join('\n'));
+    assert.equal(bad.length, 0, `${bad.length} too faint: ${bad.slice(0, 3).join(', ')}`);
+  });
+}
+
+// ---------- bills, tickets and hotel files ----------
+const A = '#/add?g=g1';
+const pick = async ({ page }, f) => { await page.locator('#file').setInputFiles(files[f]); };
+const val = (page, sel) => page.locator(sel).inputValue();
+t('file: a flight PDF fills the fare, both flights, PNR and who flew', { at: A, net: true }, async (h) => {
+  await pick(h, 'flight'); await h.page.waitForSelector('#tripcard', { timeout: 20000 });
+  assert.equal(await val(h.page, '#amt'), '21546');
+  assert.equal(await val(h.page, '#desc'), 'Flight Delhi to Goa and back');
+  assert.equal(await val(h.page, '[data-trip=ref]'), 'T7X9QZ');
+  assert.equal(await val(h.page, '[data-leg="1"][data-k=no]'), '6E 6218');
+  assert.match(await val(h.page, '[data-leg="0"][data-k=dep]'), /T06:10$/);
+  assert.deepEqual(await h.page.locator('[data-eq]').evaluateAll((l) => l.filter((x) => x.getAttribute('aria-checked') === 'true').map((x) => x.dataset.eq).sort()), ['dee1', 'me1']);
+  // Edit a field, save, and see it on the expense and on the group.
+  await h.page.locator('[data-trip=ref]').fill('abc123'); await h.page.locator('[data-trip=ref]').blur();
+  await h.page.locator('#save').click();
+  await h.page.waitForSelector('text=Coming up');
+  assert.match(await h.page.locator('#view').innerText(), /Delhi to Goa[\s\S]*Goa to Delhi/);
+  await h.page.locator('[data-act=tripDates]').click();
+  const s = await h.state(), e = Object.values(s.expenses)[0];
+  assert.equal(e.trip.ref, 'ABC123'); assert.deepEqual(e.owed, { me1: 1077300, dee1: 1077300 });
+  assert.equal(new Date(s.groups.g1.start).toDateString(), d1.toDateString());
+});
+const checkHotel = async (h) => {
+  await h.page.waitForSelector('#tripcard', { timeout: 45000 });
+  assert.equal(await val(h.page, '#amt'), '118295');
+  assert.match(await val(h.page, '#desc'), /Sea Breeze Beach Resort/i);
+  const iso = (d) => new Date(noon(d) - d.getTimezoneOffset() * 6e4).toISOString().slice(0, 10);
+  assert.equal(await val(h.page, '[data-trip=in]'), iso(d1)); assert.equal(await val(h.page, '[data-trip=out]'), iso(d2));
+};
+t('file: a hotel PDF above one lakh, then split by nights', { at: A, net: true }, async (h) => {
+  await pick(h, 'hotel'); await checkHotel(h);
+  assert.match(await h.page.locator('#tripcard').innerText(), /4 nights · ₹29,573.75 a night/);
+  await h.page.locator('[data-act=byNights]').click();
+  await h.page.locator('[data-part=pri1]').fill('2'); await h.page.locator('[data-part=pri1]').blur();
+  await h.page.locator('#save').click(); await h.page.waitForSelector('text=Coming up');
+  const e = Object.values((await h.state()).expenses)[0];
+  assert.ok(Math.abs(e.owed.pri1 * 2 - e.owed.me1) <= 2, 'half the nights is half the share');
+});
+t('file: the stay dates can be typed, and the price a night follows dates and amount', { at: A, net: true }, async (h) => {
+  await pick(h, 'hotel'); await checkHotel(h);
+  const note = async () => (await h.page.locator('#tripcard').innerText()).match(/\d+ nights?( · ₹[\d,.]+ a night)?/)?.[0];
+  const out = h.page.locator('[data-trip=out]'), day = await val(h.page, '[data-trip=in]');
+  await h.page.locator('[data-trip=in]').evaluate((x) => { x.dataset.same = 1; });
+  const later = new Date(new Date(day + 'T12:00:00').getTime() + 10 * DAY).toLocaleDateString('en-CA');
+  await out.fill(later);
+  assert.equal(await h.page.evaluate(() => [document.activeElement.dataset.trip, document.querySelector('[data-trip=in]').dataset.same].join()), 'out,1');
+  await h.page.locator('#amt').fill('50000');
+  assert.equal(await note(), '10 nights · ₹5,000 a night');
+  await out.fill(day);
+  assert.match(await h.page.locator('#tripcard').innerText(), /Check-out must be after check-in/);
+});
+t('file: a tip said after a scan is added to the bill, which keeps its name and lines', { at: A, net: true }, async (h) => {
+  await pick(h, 'dinner'); await h.page.waitForSelector('#whohad', { timeout: 20000 });
+  const name = await val(h.page, '#desc');
+  await h.page.locator('#smart').fill('plus 50 tip'); await h.tick(2600); assert.equal(await val(h.page, '#amt'), '890');
+  await h.page.locator('#smart').fill('plus 50 tip, 10% off'); await h.tick(2600); assert.equal(await val(h.page, '#amt'), '801');
+  await h.page.locator('#smart').fill('paid by Rahul'); await h.tick(2600);
+  assert.equal(await val(h.page, '#desc'), name); assert.match(name, /Spice/);
+  await h.page.locator('#smart').fill(''); await h.tick(2600);
+  await h.mic(); await h.say([['plus 50 tip', true]]); await h.page.getByRole('button', { name: 'Done' }).click(); await h.tick(2600);
+  assert.equal(await val(h.page, '#amt'), '890');
+  if (process.env.SHOT) await h.page.screenshot({ path: path.join(process.env.SHOT, 'scantip.png'), fullPage: true });
+  await h.page.locator('#save').click();
+  let e; for (let i = 0; i < 20 && !e; i++) { await h.page.waitForTimeout(100); [e] = Object.values((await h.state()).expenses); } // the photo is stored first
+  assert.equal(e.amount, 89000); assert.equal(Object.values(e.owed).reduce((a, b) => a + b), 89000);
+});
+for (const [state, prep] of [['empty', null], ['after speaking', async (h) => { await h.mic(); await h.say([['dinner 1200', true]]); await h.page.getByRole('button', { name: 'Done' }).click(); await h.tick(2600); }], ['while typing', async (h) => { await h.page.locator('#smart').fill('dinner 1200'); await h.tick(2600); await h.page.locator('#smart').focus(); }]]) for (const act of ['speak', 'scan']) t(`mic: ${act} stays still while pressed, box ${state}`, { at: A }, async (h) => {
+  if (prep) await prep(h);
+  {
+    if (state !== 'while typing') await h.page.evaluate(() => document.activeElement.blur());
+    await h.page.waitForTimeout(500); // let the box settle first
+    const b = h.page.locator(`[data-act=${act}]`).first(), at = () => b.evaluate((x) => { const r = x.getBoundingClientRect(); return [r.x + r.width / 2, r.y + r.height / 2]; });
+    const [x, y] = await at(); await h.page.mouse.move(x, y); await h.page.mouse.down(); await h.page.waitForTimeout(400);
+    const [x2, y2] = await at(); await h.page.mouse.move(5, 5); await h.page.mouse.up();
+    assert.ok(Math.hypot(x2 - x, y2 - y) < 3, `${act} moved ${Math.round(x2 - x)}, ${Math.round(y2 - y)} px`);
+  }
+});
+const rowsOf = async (h) => Object.values((await h.state()).expenses).map((e) => `${e.desc} ${e.amount / 100} ${Object.keys(e.paid)}`).sort();
+for (const how of ['typed', 'spoken']) t(`two at once: lunch and dinner ${how} become two expenses`, { at: A }, async (h) => {
+  const words = 'lunch 500 paid by Rahul and dinner 1200 paid by Priya';
+  if (how === 'typed') { await h.page.locator('#smart').fill(words); await h.tick(2600); }
+  else {
+    await h.mic(); await h.say([[words, true]]);
+    assert.match(await h.page.locator('.listen').innerText(), /₹500[^]*Then: Dinner ₹1,200/);
+    if (process.env.SHOT) await h.page.screenshot({ path: path.join(process.env.SHOT, 'two-mic.png') });
+    await h.page.getByRole('button', { name: 'Done' }).click(); await h.tick(2600);
+    await h.mic(); await h.say([['actually 600', true]]); await h.page.getByRole('button', { name: 'Done' }).click(); await h.tick(2600); // about the one on screen
+  }
+  assert.match(await h.page.locator('#pv').innerText(), /Then: Dinner ₹1,200/);
+  if (process.env.SHOT) await h.page.screenshot({ path: path.join(process.env.SHOT, 'two-form.png') });
+  await h.page.locator('#save').click(); await h.tick(1500);
+  assert.equal(await val(h.page, '#amt'), '1200');
+  if (process.env.SHOT) await h.page.screenshot({ path: path.join(process.env.SHOT, 'two-second.png') });
+  await h.page.locator('#save').click(); await h.tick(1500);
+  assert.deepEqual(await rowsOf(h), ['Dinner 1200 pri1', `Lunch ${how === 'typed' ? 500 : 600} rah1`]);
+});
+t('two at once: an amount it cannot place is shown, one tap makes it an expense', { at: A }, async (h) => {
+  await h.mic(); await h.say([['pizza 900 and kokum 100', true]]);
+  assert.match(await h.page.locator('.listen').innerText(), /Not counted: kokum 100/);
+  await h.page.getByRole('button', { name: 'Done' }).click(); await h.tick(2600);
+  if (process.env.SHOT) await h.page.screenshot({ path: path.join(process.env.SHOT, 'unsure.png') });
+  await h.page.getByRole('button', { name: 'Add as its own' }).click(); await h.tick(300);
+  assert.match(await h.page.locator('#pv').innerText(), /Then: Kokum ₹100/);
+  await h.page.locator('#save').click(); await h.tick(1500); await h.page.locator('#save').click(); await h.tick(1500);
+  assert.deepEqual(await rowsOf(h), ['Kokum 100 me1', 'Pizza 900 me1']);
+});
+t('two at once: "It is one expense" keeps it as one', { at: A }, async (h) => {
+  await h.page.locator('#smart').fill('petrol 500 and snacks 60'); await h.tick(2600);
+  await h.page.getByRole('button', { name: 'It is one expense' }).click(); await h.tick(300);
+  assert.ok(!/Then:/.test(await h.page.locator('#pv').innerText()));
+  await h.page.locator('#save').click(); await h.tick(1500);
+  assert.equal((await rowsOf(h)).length, 1);
+});
+t('add screen: a new person who pays also shares, and joins the group', { at: A }, async (h) => {
+  await h.page.locator('#smart').fill('dinner 1000 paid by Amit'); await h.tick(2600);
+  assert.match(await h.page.locator('#pv').innerText(), /5 people/);
+  await h.page.locator('#save').click(); await h.tick(1500);
+  const s = await h.state(), [e] = Object.values(s.expenses), amit = Object.keys(e.paid)[0];
+  assert.equal(s.people[amit].name, 'Amit'); assert.ok(s.groups.g1.members.includes(amit));
+  assert.deepEqual([Object.keys(e.owed).length, e.owed[amit]], [5, 20000]);
+});
+t('add screen: names it is sure of are not repeated, new ones are asked about', { at: A }, async (h) => {
+  await h.page.locator('#smart').fill('dinner 1200 paid by Rahul'); await h.tick(2600);
+  assert.equal(await h.page.locator('#pv .heard').count(), 0);
+  await h.page.locator('#smart').fill('dinner 1200 paid by Amit'); await h.tick(2600);
+  assert.match(await h.page.locator('#pv .heard').innerText(), /Is this right\?[^]*Amit → new person/);
+});
+t('mic: saying the same expense again corrects it', { at: A }, async (h) => {
+  await h.page.locator('#smart').fill('dinner 1200 paid by Priya'); await h.tick(2600);
+  await h.mic(); await h.say([['dinner 1500', true]]);
+  assert.match(await h.page.locator('.listen').innerText(), /₹1,500/);
+  await h.page.getByRole('button', { name: 'Done' }).click(); await h.tick(2600);
+  await h.page.locator('#save').click(); await h.tick(1500);
+  const [e] = Object.values((await h.state()).expenses);
+  assert.deepEqual([e.desc, e.amount, Object.keys(e.paid).join()], ['Dinner', 150000, 'pri1']);
+});
+t('mic: a tip said after typing the amount is added once', { at: A }, async (h) => {
+  await h.page.locator('#amt').fill('600'); await h.tick(300);
+  await h.mic(); await h.say([['plus 50 tip', true]]);
+  assert.match(await h.page.locator('.listen').innerText(), /₹650/);
+  await h.page.getByRole('button', { name: 'Done' }).click(); await h.tick(2600);
+  assert.match(await h.page.locator('#view').innerText(), /Amount\s+₹650/);
+  await h.mic(); await h.say([['paid by Rahul', true]]); assert.match(await h.page.locator('.listen').innerText(), /₹650/);
+  await h.page.getByRole('button', { name: 'Done' }).click(); await h.tick(2600);
+  assert.equal(await val(h.page, '#amt'), '650');
+});
+for (const [how, steps] of [['before', ['smart', 'amt']], ['after', ['amt', 'smart']]]) for (const [words, paid] of [['paid by Rahul', { rah1: 60000 }], ['Rahul and Priya paid', { rah1: 30000, pri1: 30000 }]]) t(`add: "${words}" said ${how} the amount is typed by hand`, { at: A }, async (h) => {
+  for (const s of steps) { await h.page.locator('#' + s).fill(s === 'amt' ? '600' : words); await h.tick(2600); }
+  await h.page.locator('#save').click();
+  const [e] = Object.values((await h.state()).expenses); assert.deepEqual([e?.paid, e?.amount], [paid, 60000]);
+});
+t('file: speaking to an itemised bill sets who had what and who paid, without commas', { at: A, net: true }, async (h) => {
+  await pick(h, 'dinner'); await h.page.waitForSelector('#whohad', { timeout: 20000 });
+  const done = async () => { await h.page.getByRole('button', { name: 'Done' }).click(); await h.tick(2600); await h.page.waitForTimeout(300); };
+  await h.mic(); await h.say([['paneer Deepak dal me and Rahul paid by Rahul', true]]);
+  assert.match(await h.page.locator('.listen').innerText(), /Paid by\s+Rahul/);
+  if (process.env.SHOT) await h.page.screenshot({ path: path.join(process.env.SHOT, 'billmic.png') });
+  await done();
+  await h.mic(); await h.say([['no naan for Priya', true]]); await done();
+  await h.page.locator('#save').click();
+  let e; for (let i = 0; i < 20 && !e; i++) { await h.page.waitForTimeout(100); [e] = Object.values((await h.state()).expenses); }
+  assert.deepEqual(e.items.map((i) => i.who.slice().sort()), [['dee1'], ['me1', 'rah1'], ['dee1', 'me1', 'rah1']]);
+  assert.deepEqual([e.paid, e.amount, e.split.mode], [{ rah1: 84000 }, 84000, 'items']);
+});
+for (const [f, card] of [['dinner', '#whohad'], ['flight', '#tripcard']]) t(`file: a ${f} file added while editing points to Save changes`, { at: '#/e/e1/edit', net: true, expenses: { e1: exp('e1', { me1: 84000 }, { me1: 42000, pri1: 42000 }) } }, async (h) => {
+  await pick(h, f); await h.page.locator('#scanbox .ask').waitFor({ timeout: 20000 }); await h.tick(500);
+  const box = await h.page.locator('#scanbox').innerText(); assert.doesNotMatch(box, /tap Add/i);
+  await h.page.locator('#save').click(); await h.page.waitForTimeout(800);
+  const es = (await h.state()).expenses; assert.deepEqual([Object.keys(es), es.e1.amount, es.e1.paid], [['e1'], 84000, { me1: 84000 }]);
+});
+t('file: saying split equally drops the lines and shares the whole bill', { at: A, net: true }, async (h) => {
+  await pick(h, 'dinner'); await h.page.waitForSelector('#whohad', { timeout: 20000 });
+  await h.mic(); await h.say([['split equally', true]]); await h.page.getByRole('button', { name: 'Done' }).click(); await h.tick(2600);
+  assert.equal(await h.page.locator('#whohad').count(), 0); assert.equal(await val(h.page, '#amt'), '840');
+});
+t('file: an ordinary bill picked after a ticket drops the ticket details', { at: A, net: true }, async (h) => {
+  await pick(h, 'flight'); await h.page.waitForSelector('#tripcard', { timeout: 20000 });
+  await pick(h, 'dinner'); await h.page.waitForSelector('#whohad', { timeout: 20000 });
+  assert.equal(await h.page.locator('#tripcard').count(), 0); assert.equal(await h.page.locator('#amt').inputValue(), '840');
+});
+t('file: a hotel screenshot is read by OCR', { at: A, net: true }, async (h) => { await pick(h, 'shot'); await checkHotel(h); });
+t('file: a scanned PDF without text is read by OCR', { at: A, net: true }, async (h) => { await pick(h, 'scanned'); await checkHotel(h); });
+// Storage on the phone is full: the browser takes the photo, then aborts the write without an error event.
+const full = (h, on) => h.page.evaluate((v) => {
+  const P = IDBObjectStore.prototype; window.__put ||= P.put;
+  P.put = v ? function (...a) { const r = window.__put.apply(this, a), tx = this.transaction; r.addEventListener('success', () => tx.abort()); return r; } : window.__put;
+}, on);
+const theOne = async (h) => Object.values((await h.state()).expenses).filter((e) => !e.deleted)[0];
+const billShown = (h) => h.page.locator('#rimg img').waitFor({ timeout: 4000 });
+t('file: with the phone storage full the expense is saved and it says the photo was not', { at: A, net: true }, async (h) => {
+  await pick(h, 'dinner'); await h.page.locator('#scanbox img').waitFor({ timeout: 30000 }); await h.page.waitForTimeout(1500);
+  await full(h, true); await h.page.locator('#save').click(); await h.page.waitForTimeout(500); await h.tick(1500);
+  const e = await theOne(h); assert.ok(e, 'not saved'); assert.equal(e.receiptId ?? null, null);
+  assert.match(await h.page.locator('body').innerText(), /photo could not be stored/);
+});
+t('file: a bill photo survives an edit, a failed replacement, and delete with undo', { at: A, net: true }, async (h) => {
+  await pick(h, 'dinner'); await h.page.locator('#scanbox img').waitFor({ timeout: 30000 }); await h.page.waitForTimeout(1500);
+  await h.page.locator('#save').click(); await h.page.waitForTimeout(300); await h.tick(1500);
+  const { id, receiptId } = await theOne(h); assert.ok(receiptId);
+  const open = async (to) => { await h.page.evaluate((x) => { location.hash = x; }, to); await h.tick(500); };
+  await open('#/e/' + id); await billShown(h);
+  await open(`#/e/${id}/edit`); await h.page.locator('#desc').fill('Big dinner'); await h.page.locator('#save').click(); await h.page.waitForTimeout(300); await h.tick(1000);
+  assert.equal((await theOne(h)).receiptId, receiptId); await billShown(h);
+  await open(`#/e/${id}/edit`); await pick(h, 'dinner'); await h.page.locator('#scanbox img').waitFor({ timeout: 30000 }); await h.page.waitForTimeout(1500);
+  await full(h, true); await h.page.locator('#save').click(); await h.page.waitForTimeout(500); await h.tick(1500);
+  assert.match(await h.page.locator('body').innerText(), /new photo could not be stored/);
+  assert.equal((await theOne(h)).receiptId, receiptId, 'the old photo is lost'); await full(h, false); await open('#/'); await open('#/e/' + id); await billShown(h);
+  await h.page.locator('[data-act=delExpense]').click(); await h.tick(400); const ok = h.page.locator('[data-ok]'); if (await ok.count()) await ok.click(); await h.tick(400);
+  assert.equal(await theOne(h), undefined); await h.page.getByRole('button', { name: 'Undo' }).click(); await h.tick(400);
+  await open('#/'); await open('#/e/' + id); await billShown(h);
+});
+for (const [name, hops] of [['away and straight back', ['#/', '#/e/e1']], ['through three pages fast', ['#/people', '#/g/g1', '#/settings', '#/e/e1']]]) t(`pages: ${name} ends on the page in the address`, { at: '#/e/e1', expenses: { e1: exp('e1', { me1: 9000 }, { me1: 4500, dee1: 4500 }) } }, async (h) => {
+  for (const gap of [0, 5, 20]) {
+    // The next hop starts as soon as the page has seen the one before it.
+    await h.page.evaluate(async (list) => { for (const to of list) { const seen = new Promise((ok) => addEventListener('hashchange', ok, { once: true })); location.hash = to; await seen; } }, hops);
+    if (gap) await h.page.waitForTimeout(gap);
+    await h.page.waitForTimeout(700); await h.tick(700);
+    assert.ok(await h.page.locator('[data-act=delExpense]').count(), `address ${h.page.url().split('#')[1]}, screen ${(await h.page.locator('#view').innerText()).slice(0, 40)}`);
+  }
+});
+const again = async (h) => { await h.page.reload(); await h.page.waitForSelector('#smart'); await h.page.waitForTimeout(400); await h.tick(400); };
+const inSlot = (h) => h.page.evaluate(() => new Promise((ok) => { const r = indexedDB.open('hisaab', 1); r.onupgradeneeded = () => r.transaction.abort(); r.onerror = () => ok(false); r.onsuccess = () => { const q = r.result.transaction('receipts').objectStore('receipts').getKey('draft'); q.onsuccess = () => ok(!!q.result); }; }));
+t('file: an unsaved bill comes back with its photo after a reload, and the photo is saved with it', { at: A, net: true }, async (h) => {
+  await pick(h, 'dinner'); await h.page.locator('#scanbox img').waitFor({ timeout: 30000 }); await h.page.waitForTimeout(1500); await h.tick(500);
+  const amt = await val(h.page, '#amt'); assert.ok(+amt); await again(h);
+  assert.equal(await val(h.page, '#amt'), amt); await h.page.locator('#scanbox img').waitFor({ timeout: 4000 });
+  await h.page.locator('#save').click(); await h.page.waitForTimeout(400); await h.tick(1000);
+  const e = await theOne(h); assert.ok(e.receiptId); assert.equal(await inSlot(h), false);
+  await h.page.evaluate((id) => { location.hash = '#/e/' + id; }, e.id); await h.tick(500); await billShown(h);
+});
+t('file: closed while the bill was being read, the photo is back and Read it fills the bill', { at: A, net: true }, async (h) => {
+  const re = /tesseract\.min\.js/; await readerOff(h, re, 'hangs'); await pick(h, 'shot'); await h.page.locator('#scanbox img').waitFor(); await h.page.waitForTimeout(400);
+  await h.page.context().unroute(re); await again(h); await h.page.locator('#scanbox img').waitFor({ timeout: 4000 });
+  await h.page.getByRole('button', { name: 'Read it' }).click(); await checkHotel(h);
+});
+t('file: a discarded bill leaves no photo behind for the next expense', { at: A, net: true }, async (h) => {
+  await pick(h, 'dinner'); await h.page.locator('#scanbox img').waitFor({ timeout: 30000 }); await h.page.waitForTimeout(1500); await h.tick(500); await again(h);
+  await h.page.getByRole('button', { name: 'Discard' }).click(); await h.page.waitForTimeout(300); await h.tick(500);
+  assert.equal(await h.page.locator('#scanbox img').count(), 0); assert.equal(await inSlot(h), false);
+  await h.page.locator('#smart').fill('cab 300'); await h.tick(2600); await again(h); assert.equal(await h.page.locator('#scanbox img').count(), 0);
+});
+// The readers are downloaded when first needed.
+const box = (h) => h.page.locator('#scanbox').innerText();
+const readerOff = (h, re, how) => h.page.context().route(re, (r) => (how === 'fails' ? r.abort() : new Promise(() => {})));
+for (const [what, re, file] of [['engine', /worker\.min\.js|tesseract-core/, 'shot'], ['language', /traineddata/, 'shot'], ['PDF reader', /pdfjs-dist/, 'hotel']]) t(`file: when the ${what} cannot be downloaded it says so, and Try again reads the bill`, { at: A, net: true, noise: /importScripts|Failed to fetch/ }, async (h) => {
+  await readerOff(h, re, 'fails'); await pick(h, file);
+  await h.page.getByRole('button', { name: 'Try again' }).waitFor({ timeout: 40000 }); assert.match(await box(h), /Check your connection/);
+  await h.page.context().unroute(re); await h.page.getByRole('button', { name: 'Try again' }).click(); await checkHotel(h);
+});
+t('file: a download that hangs says slow internet, Stop frees the form, Try again reads the bill', { at: A, net: true }, async (h) => {
+  const re = /tesseract\.min\.js/;
+  await readerOff(h, re, 'hangs'); await pick(h, 'shot'); await h.page.waitForTimeout(800);
+  assert.doesNotMatch(await box(h), /Slow internet/); await h.tick(10500); assert.match(await box(h), /Slow internet/);
+  await h.page.getByRole('button', { name: 'Stop' }).click(); assert.match(await box(h), /Stopped\. Type the bill below, the picture is saved with it/); await h.tick(300); // a second tap within 250 ms is ignored
+  await h.page.context().unroute(re); await h.page.getByRole('button', { name: 'Try again' }).click(); await checkHotel(h);
+});
+t('file: a broken PDF says so and leaves the form usable', { at: A, net: true }, async (h) => {
+  await pick(h, 'broken'); await h.page.waitForSelector('text=could not be opened', { timeout: 20000 });
+  await h.page.locator('#amt').fill('50'); await h.page.locator('#save').click(); await h.page.waitForSelector('#nav a');
+});
+t('file: with Flights and stays off, a hotel PDF is an ordinary bill', { at: A, net: true, settings: { flags: { telemetry: false, bookings: false } } }, async (h) => {
+  await pick(h, 'hotel'); await h.page.waitForSelector('#whohad', { timeout: 20000 });
+  assert.equal(await h.page.locator('#tripcard').count(), 0); assert.equal(await val(h.page, '#amt'), '118295');
+});
+t('file: shared from another app, it opens on the add screen', { net: true, sw: true }, async (h) => {
+  // The app registers its worker on https only; the test server is plain http.
+  await h.page.evaluate(async () => { await navigator.serviceWorker.register('sw.js'); await navigator.serviceWorker.ready; });
+  await h.page.reload({ waitUntil: 'domcontentloaded' }); await h.page.waitForSelector('#view *');
+  assert.equal(await h.page.evaluate(() => !!navigator.serviceWorker.controller), true);
+  // A form POST is a page navigation, like the one Android makes for a share.
+  // It starts outside the app, because the app's own pages may not submit forms.
+  await h.page.goto('about:blank');
+  await h.page.evaluate(([b64, action]) => {
+    const d = new DataTransfer(); d.items.add(new File([Uint8Array.from(atob(b64), (c) => c.charCodeAt(0))], 'ticket.pdf', { type: 'application/pdf' }));
+    const f = Object.assign(document.createElement('form'), { method: 'POST', action, enctype: 'multipart/form-data' }), i = Object.assign(document.createElement('input'), { type: 'file', name: 'file' });
+    i.files = d.files; f.append(i); document.body.append(f); f.submit();
+  }, [files.flight.buffer.toString('base64'), base + 'share']);
+  await h.page.waitForSelector('#tripcard', { timeout: 20000 });
+  assert.equal(await val(h.page, '#amt'), '21546');
+});
+
+// ---------- trip helpers and switches ----------
+const now = Date.now();
+t('trip: warns when a friend added the same amount already', { at: A, expenses: { e1: { ...exp('e1', { dee1: 120000 }, { me1: 60000, dee1: 60000 }), date: now, by: 'dee1' } } }, async (h) => {
+  await h.page.locator('#amt').fill('1200');
+  assert.match(await h.page.locator('#twin').innerText(), /Deepak added Lunch/);
+  await h.page.locator('#amt').fill('1300'); assert.equal((await h.page.locator('#twin').innerText()).trim(), '');
+});
+t('trip: shows whose turn it is, and the switch hides it', { expenses: { e1: exp('e1', { me1: 120000 }, { me1: 60000, dee1: 60000 }) } }, async (h) => {
+  assert.match(await h.page.locator('#view').innerText(), /Deepak's turn to pay next/);
+  await h.page.goto(base + '#/settings'); await h.page.locator('[data-fg="Trips and groups"] summary').click(); await h.page.locator('[data-flag=nextPayer]').click();
+  assert.equal(await h.page.locator('[data-fg="Trips and groups"]').getAttribute('open'), '', 'group stays unfolded');
+  await h.page.goto(base + '#/g/g1'); await h.page.waitForSelector('[data-mic]');
+  assert.doesNotMatch(await h.page.locator('#view').innerText(), /turn to pay/);
+});
+t('trip: Simple hides the extras, Everything brings them back', { at: '#/settings' }, async (h) => {
+  await h.page.locator('[data-p=simple]').click(); await h.page.waitForSelector('[data-p=simple][aria-selected=true]'); assert.equal(await h.page.locator('#nav a').count(), 4);
+  await h.page.waitForTimeout(300); await h.page.locator('[data-p=all]').click(); await h.page.waitForSelector('[data-p=all][aria-selected=true]'); assert.equal(await h.page.locator('#nav a').count(), 5);
+  assert.equal((await h.state()).settings.flags.telemetry, false, 'the stats choice is not touched');
+});
+
+const backupFile = { v: 1, me: 'x1', lastGroup: 'gx', comments: {}, history: {}, people: { x1: person('x1', 'Himi') }, groups: { gx: { id: 'gx', name: 'Kerala', members: ['x1'], createdAt: T0 } }, expenses: {}, settings: { theme: 'dark', cur: '₹' }, exportedAt: T0 };
+const restore = async (h, data) => { await h.page.locator('#restore').setInputFiles({ name: 'b.json', mimeType: 'application/json', buffer: Buffer.from(typeof data === 'string' ? data : JSON.stringify(data)) }); await h.page.waitForTimeout(300); await h.tick(400); };
+t('backup: a restore that does not fit says so and keeps what was on the phone', { at: '#/settings', expenses: { e1: exp('e1', { me1: 9000 }, { me1: 9000 }) } }, async (h) => {
+  await h.page.evaluate(() => { const set = Storage.prototype.setItem; Storage.prototype.setItem = function (k, v) { if (k === 'hisaab:v1' && v.includes('Kerala')) throw new DOMException('full', 'QuotaExceededError'); return set.call(this, k, v); }; });
+  await restore(h, backupFile); await h.page.getByRole('button', { name: 'Restore', exact: true }).click(); await h.page.waitForTimeout(300); await h.tick(600);
+  assert.match(await h.page.locator('body').innerText(), /does not fit on this phone/); assert.doesNotMatch(await h.page.locator('body').innerText(), /Kerala/);
+  await h.page.locator('body').click(); await h.page.reload(); await h.page.waitForSelector('#nav a'); assert.ok((await h.state()).expenses.e1);
+});
+t('backup: a file with broken parts is refused and changes nothing', { at: '#/settings', expenses: { e1: exp('e1', { me1: 9000 }, { me1: 9000 }) } }, async (h) => {
+  for (const bad of ['', '[]', 'null', '{"v":1}', JSON.stringify({ ...backupFile, groups: null }), JSON.stringify({ ...backupFile, me: null }), JSON.stringify({ ...backupFile, expenses: [] })]) {
+    await restore(h, bad); assert.equal(await h.page.getByRole('button', { name: 'Restore', exact: true }).count(), 0, 'offered: ' + bad.slice(0, 60));
+  }
+  assert.ok((await h.state()).expenses.e1);
+});
+t('backup: without the photo store the file still downloads, and says photos are missing', { at: '#/settings', expenses: { e1: { ...exp('e1', { me1: 9000 }, { me1: 9000 }), receiptId: 'r1abcd' } } }, async (h) => {
+  await h.page.evaluate(() => { IDBFactory.prototype.open = function () { throw new DOMException('no', 'InvalidStateError'); }; });
+  const [d] = await Promise.all([h.page.waitForEvent('download', { timeout: 5000 }), h.page.locator('[data-act=export]').first().click()]);
+  assert.ok(JSON.parse(readFileSync(await d.path())).expenses.e1); await h.tick(300);
+  assert.match(await h.page.locator('body').innerText(), /1 bill photo could not be added/);
+});
+const monthly = (over = {}) => ({ e1: { ...exp('e1', { me1: 90000 }, { me1: 45000, dee1: 45000 }), desc: 'Rent', split: { mode: 'equal', parts: { me1: 1, dee1: 1 } }, repeat: { every: 'month' }, date: Date.now() - 70 * DAY, ...over } });
+for (const [state, group, adds] of [['deleted', { deleted: true }, 0], ['archived', { archived: true }, 0], ['open', {}, 2]]) t(`groups: a repeating expense in ${state === 'open' ? 'an' : state === 'archived' ? 'an' : 'a'} ${state} group ${adds ? 'is added when due' : 'adds nothing and says nothing'}`, { at: '#/', group, expenses: monthly() }, async (h) => {
+  await h.tick(1500); assert.equal(Object.keys((await h.state()).expenses).length, 1 + adds);
+  if (!adds) assert.doesNotMatch(await h.page.locator('body').innerText(), /repeat/i);
+});
+t('groups: removing the sample trip removes its people too, but not the ones you use', { at: '#/people' }, async (h) => {
+  const people = async () => Object.values((await h.state()).people).filter((p) => !p.deleted).map((p) => p.name).sort().join();
+  const before = await people();
+  await h.page.evaluate(() => { location.hash = '#/demo'; }); await h.tick(800); const during = await people();
+  await h.page.locator('[data-act=delSample]').click(); await h.tick(500); assert.equal(await people(), before, 'with the sample: ' + during);
+  await h.page.getByRole('button', { name: 'Undo' }).click(); await h.tick(300); assert.equal(await people(), during, 'after Undo');
+});
+t('groups: someone from the sample trip who is in a real group stays', { at: '#/people', bare: true }, async (h) => {
+  await h.page.evaluate(() => { location.hash = '#/demo'; }); await h.tick(800);
+  await h.page.evaluate(async () => { const S = await import('/js/store.js'); S.addGroup('Flat', [Object.values(S.state.people).find((p) => p.name === 'Priya').id]); }); await h.tick(300);
+  await h.page.locator('[data-act=delSample]').click(); await h.tick(500);
+  assert.deepEqual(Object.values((await h.state()).people).filter((p) => !p.deleted).map((p) => p.name).sort(), ['Namit', 'Priya']);
+  await h.page.getByRole('button', { name: 'Undo' }).click(); await h.tick(300); assert.equal(Object.values((await h.state()).people).filter((p) => !p.deleted).length, 4);
+});
+t('groups: the sample trip on a new phone leaves nobody behind', { at: '#/people', bare: true }, async (h) => {
+  await h.page.evaluate(() => { location.hash = '#/demo'; }); await h.tick(800); await h.page.locator('[data-act=delSample]').click(); await h.tick(500);
+  assert.equal(Object.values((await h.state()).people).filter((p) => !p.deleted).length, 1);
+});
+// A group packed into a link by one person, opened by another on their own phone.
+const T1 = 1700000100000;
+const CS = globalThis.CompressionStream;
+const linkOf = async (from, extra = {}, oldPhone = !!process.env.OLD) => {
+  const { packGroup } = await import('../../js/share.js');
+  if (oldPhone) delete globalThis.CompressionStream;
+  const link = packGroup({ ...seed(from), ...extra }, 'g1'); // it looks for CompressionStream before it first waits
+  globalThis.CompressionStream = CS; return link; // back at once: other tests run at the same time
+};
+const tripFrom = { group: { cur: '$', removed: ['dee1'], gone: { dee1: T1 } }, expenses: { e1: exp('e1', { rah1: 30000 }, { me1: 10000, rah1: 10000, pri1: 10000 }), e2: exp('e2', { dee1: 20000 }, { dee1: 10000, pri1: 10000 }) } };
+const got = async (h) => { const s = await h.state(), g = Object.values(s.groups)[0], name = (id) => (id === s.me ? 'ME' : s.people[id].name); return { s, g, owes: (id) => Object.values(s.expenses).reduce((a, e) => a + (e.paid[id] || 0) - (e.owed[id] || 0), 0), name, id: (n) => Object.keys(s.people).find((k) => s.people[k].name === n) }; };
+t('link: a friend must say who they are, the sender is not preselected', { at: '#/people', bare: true, meName: 'Kavya' }, async (h) => {
+  await h.page.evaluate((c) => { location.hash = '#/import/' + c; }, await linkOf(tripFrom)); await h.page.waitForSelector('#imp'); await h.tick(400);
+  assert.equal(await h.page.locator('#who [aria-pressed=true]').count(), 0);
+  await h.page.locator('#imp').click(); await h.tick(400); assert.equal(Object.keys((await h.state()).groups).length, 0);
+  await h.page.getByRole('button', { name: 'Priya' }).click(); await h.tick(300); await h.page.locator('#imp').click(); await h.tick(600);
+  const { s, g, owes } = await got(h); assert.equal(owes(s.me), -20000); assert.equal(g.cur, '$', 'currency');
+  assert.deepEqual(g.members.filter((id) => !(g.removed || []).includes(id)).map((id) => s.people[id].name).sort(), ['Kavya', 'Namit', 'Rahul'], 'someone removed is back');
+});
+t('link: two people with one name stay two people', { at: '#/people', bare: true, meName: 'Rahul' }, async (h) => {
+  const from = { expenses: { e1: exp('e1', { rah1: 30000 }, { me1: 10000, rah1: 10000, pri1: 10000 }) } }, base1 = seed(from); base1.people.pri1.name = 'Rahul';
+  await h.page.evaluate((c) => { location.hash = '#/import/' + c; }, await linkOf(from, { people: base1.people })); await h.page.waitForSelector('#imp'); await h.tick(400);
+  await h.page.locator('#who').getByRole('button', { name: 'Rahul' }).first().click(); await h.tick(300); await h.page.locator('#imp').click(); await h.tick(600);
+  const { s, g } = await got(h), e = Object.values(s.expenses)[0]; assert.equal(new Set(g.members).size, 4); assert.equal(Object.values(e.owed).reduce((a, b) => a + b, 0), 30000);
+});
+t('link: on a new phone, and for someone who is not in the list', { at: '#/people', newPhone: true, ready: '#view' }, async (h) => {
+  await h.page.evaluate((c) => { location.hash = '#/import/' + c; }, await linkOf(tripFrom)); await h.page.waitForSelector('#imp'); await h.tick(400);
+  assert.equal(await h.page.locator('#who [aria-pressed=true]').count(), 0); await h.page.locator('#imp').click(); await h.tick(400); assert.equal(Object.keys((await h.state()).groups).length, 0);
+  await h.page.locator('#myname').fill('Zoya'); await h.page.locator('#imp').click(); await h.tick(600);
+  const { s, owes } = await got(h); assert.equal(s.people[s.me].name, 'Zoya'); assert.equal(owes(s.me), 0); assert.equal(Object.keys(s.people).length, 5);
+});
+t('link: someone with a name already here, not in the list', { at: '#/people', bare: true, meName: 'Kavya' }, async (h) => {
+  await h.page.evaluate((c) => { location.hash = '#/import/' + c; }, await linkOf(tripFrom)); await h.page.waitForSelector('#imp'); await h.tick(400);
+  await h.page.getByRole('button', { name: 'Not in the list' }).click(); await h.tick(300); await h.page.locator('#imp').click(); await h.tick(600);
+  const { s, owes } = await got(h); assert.equal(owes(s.me), 0); assert.equal(Object.keys(s.people).length, 5);
+});
+t('settings: dirhams are saved as the app knows them', { at: '#/settings' }, async (h) => {
+  await h.page.locator('#cur').selectOption({ label: 'AED' }); await h.tick(300); assert.equal((await h.state()).settings.cur, 'AED ');
+});
+t('settings: dirhams stored without their space still read well', { at: '#/g/g1', group: { cur: 'AED' }, expenses: { e1: exp('e1', { me1: 50000 }, { rah1: 50000 }) } }, async (h) => {
+  assert.match(await h.page.locator('#view').innerText(), /AED\s500/);
+});
+const openLink = async (h, code, ready = '#imp, #opencopy') => { await h.page.locator(ready).waitFor({ state: 'detached' }); await h.page.evaluate((c) => { location.hash = '#/import/' + c; }, code); await h.page.waitForSelector(ready); await h.tick(400); };
+const all = async (h) => { const s = await h.state(), gs = Object.values(s.groups).filter((g) => !g.deleted); return { s, gs, ex: Object.values(s.expenses).filter((e) => !e.deleted && gs.some((g) => g.id === e.gid)).map((e) => `${e.desc} ${e.amount}`).sort() }; };
+const S1 = { e1: { ...exp('e1', { rah1: 30000 }, { me1: 10000, rah1: 10000, pri1: 10000 }), desc: 'Dinner' }, e2: { ...exp('e2', { rah1: 9000 }, { pri1: 9000 }), desc: 'Cab' } };
+t('link: opened again it updates the copy, keeps what was added here, and Undo takes it back', { at: '#/people', bare: true, meName: 'Priya' }, async (h) => {
+  await openLink(h, await linkOf({ expenses: S1 })); await h.page.locator('#imp').click(); await h.tick(600);
+  const a = await all(h), g = a.gs[0]; assert.deepEqual(a.ex, ['Cab 9000', 'Dinner 30000']); const cab = Object.values(a.s.expenses).find((e) => e.desc === 'Cab').id;
+  await h.page.evaluate(async (gid) => { const S = await import('/js/store.js'), me = S.state.me; S.upsertExpense({ gid, desc: 'Mine', amount: 500, date: Date.now(), category: 'food', paid: { [me]: 500 }, owed: { [me]: 500 }, split: { mode: 'exact', parts: { [me]: 500 } } }); S.state.people[g2()].name = 'Rahul K'; function g2() { return Object.values(S.state.people).find((p) => p.name === 'Rahul').id; } S.save(); }, g.id);
+  await new Promise((r) => setTimeout(r, 5));
+  const two = { ...S1, e1: { ...S1.e1, amount: 60000, paid: { rah1: 60000 }, owed: { me1: 20000, rah1: 20000, pri1: 20000 } }, e3: { ...exp('e3', { me1: 700 }, { pri1: 700 }), desc: 'Tea' } };
+  await openLink(h, await linkOf({ expenses: two })); assert.equal(await h.page.locator('#who').count(), 0, 'asks again who you are'); await h.page.locator('#imp').click(); await h.tick(600);
+  const b = await all(h); assert.equal(b.gs.length, 1); assert.equal(b.gs[0].id, g.id); assert.deepEqual(b.ex, ['Cab 9000', 'Dinner 60000', 'Mine 500', 'Tea 700']);
+  assert.equal(b.s.expenses[cab].deleted, undefined, 'the unchanged one stays the same record'); assert.equal(Object.keys(b.s.people).length, 4, 'a renamed person is not added again');
+  await h.page.getByRole('button', { name: 'Undo' }).click(); await h.tick(400); assert.deepEqual((await all(h)).ex, ['Cab 9000', 'Dinner 30000', 'Mine 500']);
+});
+t('link: the same or an older link changes nothing', { at: '#/people', bare: true, meName: 'Priya' }, async (h) => {
+  const old = await linkOf({ expenses: { e1: S1.e1 } }); await new Promise((r) => setTimeout(r, 5)); const now = await linkOf({ expenses: S1 });
+  await openLink(h, now); await h.page.locator('#imp').click(); await h.tick(600); const a = await all(h);
+  for (const c of [now, old]) { await openLink(h, c); assert.equal(await h.page.locator('#imp').count(), 0); await h.page.locator('#opencopy').click(); await h.tick(500); assert.deepEqual((await all(h)).ex, a.ex); assert.equal((await all(h)).gs.length, 1); assert.match(h.page.url(), new RegExp('#/g/' + a.gs[0].id)); }
+});
+t('link: opened by the person who sent it, it opens their group; a deleted copy can be added again', { expenses: S1 }, async (h) => {
+  const c = await linkOf({ expenses: S1 }); await openLink(h, c); await h.page.locator('#opencopy').click(); await h.tick(500); assert.match(h.page.url(), /#\/g\/g1$/); assert.equal((await all(h)).gs.length, 1);
+  await h.page.evaluate(async () => { const S = await import('/js/store.js'); S.state.groups.g1.deleted = true; S.save(); }); await openLink(h, c); await h.page.locator('#imp').click(); await h.tick(600); assert.deepEqual((await all(h)).ex, ['Cab 9000', 'Dinner 30000']);
+});
+// What Splitwise exports: one column per person with paid minus share, and a total row per currency.
+const SW = (rows, names = 'Kavya Rao,Rahul Jain,Rahul Mehta') => `Date,Description,Category,Cost,Currency,${names}\n\n${rows.join('\n')}\n\n2026-02-01,Total balance, , ,INR,0.00,0.00,0.00\n`;
+const ROWS = ['2026-01-05,Dinner,Dining out,3000.00,INR,-1000.00,2000.00,-1000.00', '2026-01-06,"Cab, airport",Taxi,900.00,INR,600.00,-300.00,-300.00', '2026-01-07,Kavya R. paid Rahul J.,Payment,500.00,INR,500.00,-500.00,0.00'];
+const splitwise = async (h, csv, btn = '#go') => { await h.page.evaluate(() => { location.hash = '#/settings'; }); await h.tick(500); await h.page.locator('#swcsv').setInputFiles({ name: 'goa-trip_2026-02-01_export.csv', mimeType: 'text/csv', buffer: Buffer.from(csv) }); await h.page.waitForSelector('.sheet #go'); await h.tick(300); await h.page.locator('.sheet ' + btn).click(); await h.tick(600); };
+const KAVYA = { at: '#/settings', bare: true, meName: 'Kavya' };
+t('splitwise: balances, what was spent and people with one first name all come out right', KAVYA, async (h) => {
+  await splitwise(h, SW(ROWS)); const { s, gs, ex } = await all(h); assert.deepEqual(ex, ['Cab, airport 90000', 'Dinner 300000', 'Kavya R. paid Rahul J. 50000']);
+  const id = (n) => Object.keys(s.people).find((k) => s.people[k].name === n), bal = (p) => Object.values(s.expenses).reduce((a, e) => a + (e.paid[p] || 0) - (e.owed[p] || 0), 0);
+  assert.deepEqual([bal(s.me), bal(id('Rahul Jain')), bal(id('Rahul Mehta'))], [10000, 120000, -130000]); assert.equal(gs[0].members.length, 3);
+  for (const e of Object.values(s.expenses)) assert.equal(Object.values(e.owed).reduce((a, b) => a + b), e.amount, e.desc + ': shares are less than the bill');
+});
+t('splitwise: the same people name twice stay two', KAVYA, async (h) => {
+  await splitwise(h, SW(ROWS, 'Kavya,Rahul,Rahul')); const { s, gs } = await all(h); assert.equal(gs[0].members.length, 3);
+  assert.equal(Object.values(s.expenses).find((e) => e.desc === 'Dinner').amount, 300000); assert.equal(Object.keys(Object.values(s.expenses).find((e) => /^Cab/.test(e.desc)).owed).length, 3);
+});
+t('splitwise: another currency is kept, and gets a group of its own', KAVYA, async (h) => {
+  await splitwise(h, SW([...ROWS, '2026-01-08,Ferry,Bus/train,60.00,USD,40.00,-20.00,-20.00'])); const { s, gs } = await all(h);
+  assert.deepEqual(gs.map((g) => [g.cur || '₹', Object.values(s.expenses).filter((e) => e.gid === g.id).length]).sort(), [['$', 1], ['₹', 3]].sort());
+});
+t('splitwise: a later export updates the copy, with Undo; or it can be a new group', KAVYA, async (h) => {
+  await splitwise(h, SW(ROWS)); const later = SW([ROWS[0].replace('3000.00,INR,-1000.00,2000.00', '3300.00,INR,-1100.00,2200.00').replace(/-1000\.00$/, '-1100.00'), ROWS[1], ROWS[2], '2026-01-09,Tea,Food,30.00,INR,20.00,-10.00,-10.00']);
+  await splitwise(h, later); const b = await all(h); assert.equal(b.gs.length, 1); assert.deepEqual(b.ex, ['Cab, airport 90000', 'Dinner 330000', 'Kavya R. paid Rahul J. 50000', 'Tea 3000']);
+  await h.page.getByRole('button', { name: 'Undo' }).click(); await h.tick(300); assert.deepEqual((await all(h)).ex, ['Cab, airport 90000', 'Dinner 300000', 'Kavya R. paid Rahul J. 50000']);
+  await splitwise(h, later, '#gonew'); assert.equal((await all(h)).gs.length, 2);
+});
+t('splitwise: nobody is you until you say so', { ...KAVYA, meName: 'Zoya' }, async (h) => {
+  await splitwise(h, SW(ROWS)); assert.equal((await all(h)).gs.length, 0); await h.page.locator('.sheet').getByRole('button', { name: 'Not in the list' }).click(); await h.tick(300); await h.page.locator('.sheet #go').click(); await h.tick(600);
+  assert.equal((await all(h)).gs.length, 1);
+});
+t('mic: Hindi, then someone taken out and the payer changed in Hindi', { at: A }, async (h) => {
+  for (const said of ['डिनर 1200 राहुल ने दिया', 'प्रिया को हटाओ', 'राहुल नहीं दीपक']) { await h.mic(); await h.say([[said, true]]); await h.tick(7000); await h.page.waitForSelector('#save'); await h.tick(300); }
+  await h.page.locator('#save').click(); await h.tick(600);
+  const e = Object.values((await h.state()).expenses)[0]; assert.equal(e.amount, 120000); assert.deepEqual(Object.keys(e.paid), ['dee1']); assert.ok(!('pri1' in e.owed), 'Priya still shares'); assert.ok('rah1' in e.owed, 'Rahul was dropped');
+});
+t('names: one name in another spelling or in Hindi is not asked about, a similar name is', { at: A, rename: { pri1: 'Shweta', dee1: 'Manish' } }, async (h) => {
+  for (const [said, asked] of [['श्वेता ने टैक्सी 300 दी', 0], ['मनीष ने टैक्सी 300 दी', 0], ['taxi 300 paid by Manisha', 1]]) {
+    await h.page.locator('#smart').fill(said); await h.tick(2600);
+    assert.equal(await h.page.locator('[data-fixname]').count(), asked, said);
+  }
+});
+t('names: with two Rahuls the app asks which one, and the choice sticks', { at: A, rename: { dee1: 'Rahul Jain', rah1: 'Rahul Mehta' } }, async (h) => {
+  await h.page.locator('#smart').fill('cab 300 with Rahul'); await h.tick(2600);
+  const chip = h.page.locator('[data-fixname]'); assert.match(await chip.innerText(), /Rahul Jain/); await chip.click(); await h.tick(300);
+  await h.page.locator('.sheet').getByRole('button', { name: 'Rahul Mehta' }).click(); await h.tick(2600);
+  assert.equal(await h.page.locator('#smart').inputValue(), 'cab 300 with Rahul Mehta'); assert.equal(await h.page.locator('[data-fixname]').count(), 0, 'asked again');
+  await h.page.locator('#save').click(); await h.tick(600); const e = Object.values((await h.state()).expenses)[0]; assert.deepEqual(Object.keys(e.owed).sort(), ['me1', 'rah1']);
+  await h.page.evaluate(() => { location.hash = '#/g/g1/report'; }); await h.page.waitForSelector('#view table'); assert.match(await h.page.locator('#view table').last().innerText(), /Rahul Mehta/);
+});
+for (const [how, turns] of [['in a second go', [[['dinner 1200 paid by Rahul', true]], [['not Rahul, Priya', true]]]], ['while the mic is still open', [[['dinner 1200 paid by Rahul', true], ['not Rahul Priya', true]]]]]) t(`mic: a wrong name put right by voice, ${how}`, { at: A }, async (h) => {
+  for (const said of turns) { await h.mic(); await h.say(said); await h.tick(7000); await h.page.waitForSelector('#save'); await h.tick(300); }
+  assert.equal(await h.page.locator('#smart').inputValue(), 'dinner 1200 paid by Priya'); await h.page.locator('#save').click(); await h.tick(600);
+  assert.deepEqual(Object.values((await h.state()).expenses)[0].paid, { pri1: 120000 });
+});
+t('link: made on an old iPhone it opens on a new one, and an old one says why it cannot open a new link', { at: '#/people', bare: true, meName: 'Priya' }, async (h) => {
+  const small = await linkOf({ expenses: S1 }, {}, false), long = await linkOf({ expenses: S1 }, {}, true);
+  assert.ok(long.length > small.length); await openLink(h, long); await h.page.locator('#imp').click(); await h.tick(600); assert.deepEqual((await all(h)).ex, ['Cab 9000', 'Dinner 30000']);
+  await h.page.evaluate(() => { delete window.DecompressionStream; }); await openLink(h, small, '#view .empty'); assert.match(await h.page.locator('#view').innerText(), /cannot open this link[\s\S]*invite/);
+});
+t('account: All debts, and a number from contacts, reach my other phone', { at: '#/g/g1/balances', group: { updatedAt: 1 } }, async (h) => {
+  const { mergeState } = await import('../../js/backup.js'), old = structuredClone(await h.state()), id = Object.values(old.people).find((p) => p.name === 'Priya').id;
+  await h.page.locator('[data-act=toggleSimplify]').click(); await h.tick(600);
+  await h.page.evaluate(() => { Object.defineProperty(navigator, 'contacts', { configurable: true, value: { select: async () => [{ name: ['Priya'], tel: ['98765 43210'] }] } }); location.hash = '#/g/g1/members'; });
+  await h.tick(600); await h.page.locator('[data-act=contactsToGroup]').click(); await h.tick(900);
+  const mine = await h.state(); assert.equal(mine.groups.g1.simplify, false); assert.match(mine.people[id].phone, /43210$/);
+  const there = structuredClone(old); Object.assign(there.groups.g1, { members: [...there.groups.g1.members, 'zz'], updatedAt: mine.groups.g1.updatedAt + 9e6 }); // someone was added there a little later
+  for (const m of [mergeState(structuredClone(old), mine), mergeState(there, mine), mergeState(structuredClone(mine), there)]) { assert.equal(m.groups.g1.simplify, false); assert.match(m.people[id].phone, /43210$/); }
+});
+t('report: someone removed from the group is still in the table, so the columns add up', tripFrom, async (h) => {
+  await h.page.evaluate(() => { location.hash = '#/g/g1/report'; }); await h.page.waitForSelector('#view table'); await h.tick(300);
+  const text = await h.page.locator('#view table').first().innerText(); assert.match(text, /Deepak/); assert.match(text, /\$200/); assert.match(text, /\$300/);
+});
+// Two windows of the app over the same storage. `store` is the app's own store module, as its screens use it.
+const second = async (h, at = '#/g/g1') => { const p = await h.page.context().newPage(); p.setDefaultTimeout(5000); await p.goto(base + at); await p.waitForSelector('#nav a'); return p; };
+const put = (page, id, extra = {}) => page.evaluate(async ([i, x]) => { const S = await import('/js/store.js'); S.upsertExpense({ id: i, gid: 'g1', kind: 'expense', desc: i, amount: 1000, date: 1700000000000, category: 'food', paid: { me1: 1000 }, owed: { dee1: 1000 }, split: { mode: 'exact', parts: { dee1: 1000 } }, ...x }); }, [id, extra]);
+const names = async (page) => Object.values(await page.evaluate(() => JSON.parse(localStorage.getItem('hisaab:v1')).expenses)).filter((e) => !e.deleted).map((e) => e.desc).sort().join();
+const wait = (h, ms = 400) => h.page.waitForTimeout(ms).then(() => h.tick(ms));
+t('windows: expenses added in two windows at the same moment are both kept', { at: '#/g/g1' }, async (h) => {
+  const p2 = await second(h); await Promise.all([put(h.page, 'one'), put(p2, 'two')]); await wait(h);
+  await p2.waitForTimeout(400); assert.equal(await names(h.page), 'one,two');
+  for (const p of [h.page, p2]) assert.match(await p.locator('#view').innerText(), /one[^]*two|two[^]*one/);
+});
+t('windows: one that slept through a change does not undo it', { at: '#/g/g1', expenses: { old: { ...exp('old', { me1: 500 }, { dee1: 500 }), desc: 'old' } } }, async (h) => {
+  // A page kept in memory by the browser hears nothing.
+  const p2 = await h.page.context().newPage(); await p2.addInitScript(() => addEventListener('storage', (e) => e.stopImmediatePropagation(), true));
+  await p2.goto(base + '#/g/g1'); await p2.waitForSelector('#nav a');
+  await put(h.page, 'one'); await h.page.evaluate(async () => { (await import('/js/store.js')).softDelete('old'); }); await wait(h);
+  await p2.evaluate(() => dispatchEvent(new PageTransitionEvent('pagehide'))); assert.equal(await names(h.page), 'one', 'after closing the other');
+  await put(p2, 'two'); await p2.waitForTimeout(400); assert.equal(await names(h.page), 'one,two', 'after adding in the other');
+});
+t('windows: Erase everything leaves nothing, with a second window open too', { at: '#/settings', expenses: { e1: exp('e1', { me1: 9000 }, { me1: 9000 }) } }, async (h) => {
+  const p2 = await second(h), left = () => p2.evaluate(() => Object.keys(JSON.parse(localStorage.getItem('hisaab:v1'))?.expenses || {}).length);
+  await h.page.locator('[data-act=wipe]').click(); await h.page.locator('.sheet [data-ok]').click(); await h.page.waitForTimeout(3600); await h.tick(3500); await h.page.waitForTimeout(800);
+  assert.equal(await left(), 0, 'after erasing'); await p2.evaluate(() => dispatchEvent(new PageTransitionEvent('pagehide'))); assert.equal(await left(), 0, 'after closing the other window');
+});
+t('windows: typing is not interrupted when the other window adds something', { at: A }, async (h) => {
+  const p2 = await second(h); await h.page.locator('#smart').click(); await h.page.keyboard.type('dinner 12');
+  await put(p2, 'two'); await p2.waitForTimeout(300); await h.tick(300); await h.page.keyboard.type('00 paid by Rahul');
+  assert.equal(await val(h.page, '#smart'), 'dinner 1200 paid by Rahul');
+  await h.tick(2600); await h.page.locator('#save').click(); await wait(h, 600);
+  assert.equal((await names(h.page)).toLowerCase(), 'dinner,two');
+});
+// 300 expenses, 6 of them with a bill photo: a full phone, moved to an empty one through the backup file.
+const many = Object.fromEntries(Array.from({ length: 300 }, (_, i) => { const id = 'x' + i, a = 10001 + i * 7; return [id, { ...exp(id, { [i % 2 ? 'dee1' : 'me1']: a }, { me1: a - 3000, pri1: 3000 }), ...(i < 6 ? { receiptId: 'ph' + i } : {}) }]; }));
+const photo = (page, id) => page.evaluate((k) => new Promise((ok) => { const r = indexedDB.open('hisaab', 1); r.onupgradeneeded = () => r.result.createObjectStore('receipts'); r.onsuccess = () => { const g = r.result.transaction('receipts').objectStore('receipts').get(k); g.onsuccess = async () => { const b = g.result; r.result.close(); ok(b ? [b.type, b.size, (await b.text()).slice(-4)] : null); }; }; }), id);
+t('backup: a restore on an empty phone brings back every record and bill photo', { at: '#/settings', expenses: many, group: { weights: { pri1: 2 }, budget: 5000000 } }, async (h) => {
+  await h.page.evaluate(() => new Promise((ok) => { const r = indexedDB.open('hisaab', 1); r.onupgradeneeded = () => r.result.createObjectStore('receipts'); r.onsuccess = () => { const tx = r.result.transaction('receipts', 'readwrite'); for (let i = 0; i < 6; i++) tx.objectStore('receipts').put(new Blob(['x'.repeat(200000) + 'end' + i], { type: 'image/jpeg' }), 'ph' + i); tx.oncomplete = () => { r.result.close(); ok(); }; }; }));
+  const before = await h.state();
+  const [dl] = await Promise.all([h.page.waitForEvent('download'), h.page.locator('[data-act=export]').click()]);
+  const file = await dl.path();
+  // The empty phone.
+  const ctx = await browser.newContext({ serviceWorkers: 'block' });
+  try {
+    await ctx.route((u) => /workers\.dev|accounts\.google/.test(u.href), (r) => r.abort());
+    const p2 = await ctx.newPage(); p2.setDefaultTimeout(5000);
+    await p2.addInitScript(() => { if (!localStorage.getItem('hisaab:v1')) localStorage.setItem('hisaab:v1', JSON.stringify({ v: 1, me: 'new1', people: { new1: { id: 'new1', name: 'New', createdAt: 1 } }, groups: {}, expenses: {}, settings: { flags: { telemetry: false } } })); });
+    await p2.goto(base + '#/settings'); await p2.waitForSelector('#restore', { state: 'attached' });
+    const t0 = Date.now();
+    await p2.locator('#restore').setInputFiles({ name: 'b.json', mimeType: 'application/json', buffer: readFileSync(file) });
+    await p2.locator('.sheet [data-ok]').click(); await p2.waitForSelector('text=Restored');
+    const ms = Date.now() - t0;
+    await p2.reload(); await p2.waitForSelector('#nav a');
+    const after = await p2.evaluate(() => JSON.parse(localStorage.getItem('hisaab:v1')));
+    for (const k of ['me', 'people', 'groups', 'expenses', 'comments']) assert.deepEqual(after[k], before[k], k + ' differ');
+    assert.equal(after.photos, undefined, 'photos stay out of the main store');
+    for (let i = 0; i < 6; i++) assert.deepEqual(await photo(p2, 'ph' + i), ['image/jpeg', 200004, 'end' + i], 'photo ' + i);
+    if (process.env.TIMES) console.log(`     restore took ${ms} ms, file ${(readFileSync(file).length / 1e6).toFixed(1)} MB`);
+  } finally { await ctx.close(); }
+});
+t('backup: with no room left it says so until there is, and the backup holds what was not stored', { at: A }, async (h) => {
+  await h.page.evaluate(() => { const set = Storage.prototype.setItem; Storage.prototype.setItem = function (k, v) { if (k === 'hisaab:v1' && window.__full) throw new DOMException('full', 'QuotaExceededError'); return set.call(this, k, v); }; window.__full = true; });
+  const add = async (text) => { await h.page.locator('#smart').fill(text); await h.tick(2600); await h.page.locator('#save').click(); await h.page.waitForTimeout(300); await h.tick(1000); };
+  await add('dinner 1200 paid by Rahul');
+  assert.equal(Object.keys((await h.state()).expenses).length, 0); assert.match(await h.page.locator('#full').innerText(), /lost when you close the app/);
+  await h.tick(20000); assert.equal(await h.page.locator('#full').count(), 1);
+  if (process.env.SHOT) await h.page.screenshot({ path: path.join(process.env.SHOT, 'full.png') });
+  const [d] = await Promise.all([h.page.waitForEvent('download'), h.page.locator('#full [data-act=export]').click()]);
+  assert.deepEqual(Object.values(JSON.parse(readFileSync(await d.path())).expenses).map((e) => e.amount), [120000]);
+  await h.page.evaluate(() => { window.__full = false; location.hash = '#/add?g=g1'; }); await h.page.waitForSelector('#smart'); await h.tick(500);
+  await add('cab 300'); assert.equal(await h.page.locator('#full').count(), 0); assert.equal(Object.keys((await h.state()).expenses).length, 2);
+});
+t('account: a cloud copy that does not fit on this phone is never overwritten', { at: '#/settings', expenses: { e1: exp('e1', { me1: 9000 }, { me1: 9000 }) }, settings: { account: { session: 'x', email: 'a@b.c', rev: 1 } } }, async (h) => {
+  // The server as it is: an upload counts only with the newest number.
+  const puts = [], cloud = { rev: 7, data: { v: 1, me: 'me1', people: backupFile.people, groups: backupFile.groups, expenses: {} } };
+  await h.page.addInitScript(() => { const set = Storage.prototype.setItem; Storage.prototype.setItem = function (k, v) { if (k === 'hisaab:v1' && v.includes('Kerala')) throw new DOMException('full', 'QuotaExceededError'); return set.call(this, k, v); }; });
+  await h.page.context().route((u) => u.pathname === '/me/backup', (r) => {
+    const cors = { 'Access-Control-Allow-Origin': '*', 'Access-Control-Allow-Headers': '*', 'Access-Control-Allow-Methods': '*' }, m = r.request().method();
+    if (m !== 'PUT') return r.fulfill({ json: { ...cloud, at: T0 }, headers: cors });
+    const { rev } = r.request().postDataJSON(); puts.push(rev);
+    return r.fulfill(rev === cloud.rev ? { json: { rev: rev + 1, at: T0 }, headers: cors } : { status: 409, json: {}, headers: cors });
+  });
+  await h.page.reload(); await h.page.waitForSelector('#nav a'); await h.page.waitForTimeout(600); await h.tick(6000); await h.page.waitForTimeout(300);
+  await h.page.locator('[data-act=backupNow]').click(); await h.page.waitForTimeout(600); await h.tick(300);
+  assert.ok(!puts.includes(7), 'overwrote the cloud copy, uploads: ' + puts); assert.ok(puts.length, 'nothing was tried');
+  assert.match(await h.page.locator('body').innerText(), /does not fit on this phone/);
+  assert.ok((await h.state()).expenses.e1);
+});
+t('account: sign out on all phones, and a failure keeps you signed in', { at: '#/settings', settings: { account: { session: 'x', email: 'a@b.c', rev: 1 } } }, async (h) => {
+  let status = 500; const calls = [];
+  if (process.env.SHOT) { await h.page.locator('[data-act=signOutAll]').scrollIntoViewIfNeeded(); await h.page.screenshot({ path: process.env.SHOT + '/account.png' }); }
+  await h.page.route((u) => u.pathname.startsWith('/me/'), (r) => { calls.push(r.request().method() + new URL(r.request().url()).pathname); return r.fulfill({ status, json: {}, headers: { 'Access-Control-Allow-Origin': '*', 'Access-Control-Allow-Headers': '*' } }); });
+  const press = async () => { await h.page.waitForTimeout(300); await h.page.locator('[data-act=signOutAll]').click(); await h.page.locator('.sheet [data-ok]').click(); };
+  await press(); await h.page.waitForSelector('text=Could not sign out the other phones');
+  assert.ok((await h.state()).settings.account);
+  status = 200; await press(); await h.page.waitForSelector('text=Signed out on all phones');
+  assert.equal((await h.state()).settings.account, undefined); assert.ok(calls.includes('POST/me/signout-all'));
+});
+for (const [on, lang] of [[true, 'hi-IN'], [false, 'en-IN']]) t(`mic: Speak in Hindi ${on ? 'on' : 'off'} listens in ${lang}`, { settings: { flags: { telemetry: false, voiceHindi: on } } }, async (h) => {
+  await h.mic(); assert.equal(await h.page.evaluate(() => window.__sr.cur.lang), lang);
+  await h.say([['पिज़्ज़ा 900 दीपक ने दिए', true]]);
+  const text = await h.page.locator('.listen').innerText();
+  assert.match(text, /pizza 900 deepak ne diye/i); assert.match(text, /Paid by\s+Deepak/);
+});
+t('open: a slow font server does not hold up the page, and its fonts are used once they come', {}, async (h) => {
+  const ctx = h.page.context(), p = await ctx.newPage();
+  await ctx.route(/fonts\.googleapis/, async (r) => { await new Promise((ok) => setTimeout(ok, 2500)); await r.fulfill({ contentType: 'text/css', body: ':root{--sheet:1}' }).catch(() => {}); });
+  const at = Date.now(); await p.goto(base, { waitUntil: 'commit' }); await p.waitForSelector('#smart, #view .list', { timeout: 6000 });
+  assert.ok(Date.now() - at < 1500, `usable after ${Date.now() - at} ms`);
+  await p.waitForTimeout(3000); assert.equal(await p.evaluate(() => getComputedStyle(document.documentElement).getPropertyValue('--sheet')), '1');
+});
+t('nav: the side menu never covers the page on a wide screen', {}, async (h) => {
+  for (const at of ['#/g/g1', '#/add?g=g1', '#/people', '#/settings']) {
+    await h.page.goto(base + at); await h.tick(600);
+    const over = await h.page.evaluate(() => { const n = document.querySelector('#nav').getBoundingClientRect(), c = document.querySelector('#view > *').getBoundingClientRect(); return n.width ? Math.round(n.right - c.left) : 0; });
+    assert.ok(over <= 0, `${at}: covered by ${over} px`);
+  }
+});
+t('nav: tapping through pages faster than the animation shows no error', {}, async (h) => {
+  for (const wait of [0, 5, 20, 60]) {
+    await h.page.evaluate(async (ms) => { for (const p of ['groups', 'people', 'g/g1', 'g/g1/balances', 'stats', 'g/g1']) { location.hash = '#/' + p; await new Promise((r) => setTimeout(r, ms)); } }, wait);
+    await h.page.waitForTimeout(150);
+  }
+  assert.equal(await h.page.getByText('Something went wrong').count(), 0);
+});
+t('balances: who pays whom comes first, with your own payments on top', { at: '#/g/g1/balances', expenses: { e1: exp('e1', { dee1: 90000 }, { rah1: 60000, pri1: 30000 }), e2: exp('e2', { dee1: 20000 }, { me1: 20000 }) } }, async (h) => {
+  const text = await h.page.locator('#view').innerText();
+  assert.ok(text.indexOf('Who pays whom') < text.indexOf('Everyone'));
+  const cards = await h.page.locator('.stack > *').allInnerTexts();
+  assert.equal(cards.length, 3); assert.match(cards[0], /You/);
+});
+{
+  // You owe Priya 1,500.
+  const owe = { at: '#/g/g1/balances', expenses: { e1: exp('e1', { pri1: 150000 }, { me1: 150000 }) } };
+  const open = async (h) => { await h.page.locator('[data-act=settle]').first().click(); await h.page.waitForSelector('#sa'); };
+  const pays = async (h) => Object.values((await h.state()).expenses).filter((e) => e.kind === 'settle' && !e.deleted).map((e) => e.amount);
+  for (const [typed, want] of [['1,200', 120000], ['₹1,200.50', 120050], [' 1 200 ', 120000], ['500', 50000]]) t(`settle: "${typed}" is recorded as typed`, owe, async (h) => {
+    await open(h); await h.page.locator('#sa').fill(typed); await h.page.locator('#ok').click(); await h.tick(300);
+    assert.deepEqual(await pays(h), [want]);
+  });
+  t('settle: part, too much and undo say what is left', owe, async (h) => {
+    const left = () => h.page.locator('#left').innerText();
+    await open(h); assert.match(await left(), /Settles it in full/);
+    await h.page.locator('#sa').fill('500'); assert.match(await left(), /₹1,000 left to pay/);
+    await h.page.locator('#sa').fill('1800'); assert.match(await left(), /₹300 more than owed\. Priya will owe you ₹300/);
+    await h.page.locator('#sa').fill('abc'); assert.ok(await h.page.locator('#ok').isDisabled());
+    await h.page.locator('#sa').fill('500'); await h.page.locator('#ok').click(); await h.tick(300);
+    assert.match(await h.page.locator('.stack').innerText(), /₹1,000/);
+    await h.page.getByRole('button', { name: 'Undo' }).click(); await h.tick(300);
+    assert.deepEqual(await pays(h), []); assert.match(await h.page.locator('.stack').innerText(), /₹1,500/);
+  });
+  t('add: shares typed with commas are read in full', { at: A }, async (h) => {
+    await h.page.locator('#smart').fill('villa 4000 with Priya'); await h.tick(2600);
+    await h.page.locator('[data-mode=exact]').click(); await h.tick(300);
+    await h.page.locator('[data-part=me1]').fill('1,500'); await h.page.locator('[data-part=pri1]').fill('2,500');
+    await h.page.locator('#save').click(); await h.tick(1500);
+    assert.deepEqual(Object.values((await h.state()).expenses).map((e) => [e.owed.me1, e.owed.pri1]), [[150000, 250000]]);
+  });
+  for (const how of ['click', 'Tab']) t(`add: moving between share boxes by ${how} keeps every number`, { at: A }, async (h) => {
+    await h.page.locator('#smart').fill('villa 4000 with Priya'); await h.tick(2600);
+    await h.page.locator('[data-mode=exact]').click(); await h.tick(300);
+    const type = async (n) => { await h.page.keyboard.press('ControlOrMeta+a'); await h.page.keyboard.type(n); };
+    await h.page.locator('[data-part=me1]').click(); await type('1500');
+    if (how === 'click') await h.page.locator('[data-part=pri1]').click(); else { await h.page.keyboard.press('Tab'); await h.page.keyboard.press('Tab'); }
+    assert.match(await h.page.locator('[data-live=split]').innerText(), /₹500 left/);
+    await type('2500');
+    assert.equal(await val(h.page, '[data-part=pri1]'), '2500');
+    assert.equal(await h.page.locator('[data-live=split]').innerText(), 'Adds up');
+    await h.page.locator('#save').click(); await h.tick(1500);
+    assert.deepEqual(Object.values((await h.state()).expenses).map((e) => [e.owed.me1, e.owed.pri1]), [[150000, 250000]]);
+  });
+  t('add: moving between payer boxes keeps every number', { at: A }, async (h) => {
+    await h.page.locator('#smart').fill('villa 4000 paid by me and Priya'); await h.tick(2600);
+    await h.page.locator('[data-pay=me1]').click(); await h.page.keyboard.press('ControlOrMeta+a'); await h.page.keyboard.type('1500');
+    await h.page.locator('[data-pay=pri1]').click(); await h.page.keyboard.press('ControlOrMeta+a'); await h.page.keyboard.type('2500');
+    await h.page.locator('#save').click(); await h.tick(1500);
+    assert.deepEqual(Object.values((await h.state()).expenses).map((e) => e.paid), [{ me1: 150000, pri1: 250000 }]);
+  });
+  t('add: an amount typed with commas is read in full', { at: A }, async (h) => {
+    await h.page.locator('#amt').fill('1,25,000'); await h.page.locator('#save').click(); await h.tick(1500);
+    assert.deepEqual(Object.values((await h.state()).expenses).map((e) => e.amount), [12500000]);
+  });
+}
+t('fund: collect, spend from it, see what is left, undo', { at: '#/g/g1/balances', group: { weights: { pri1: 2 } } }, async (h) => {
+  const shot = (n) => process.env.SHOT && h.page.waitForTimeout(500).then(() => h.page.screenshot({ path: `${process.env.SHOT}/fund-${n}.png` }));
+  await h.page.locator('[data-act=fund]').click();
+  await h.page.locator('#fd [name=amt]').fill('5,000'); await h.page.locator('#fd [name=holder]').selectOption('dee1');
+  await h.page.locator('#fd [value=rah1][name=who]').uncheck(); await shot('sheet');
+  await h.page.locator('#fd button').click(); await h.page.waitForSelector('#fundcard');
+  assert.match(await h.page.locator('#fundcard').innerText(), /₹20,000 left[\s\S]*Not given yet: Rahul/);
+  await h.page.goto(base + '#/add?g=g1'); await h.page.locator('#smart').fill('hotel 8000 paid by Deepak split with everyone');
+  await h.page.waitForSelector('.split-row:has-text("Priya"):has-text("₹3,200")');
+  await h.page.locator('#save').click(); await h.page.waitForSelector('[data-mic]');
+  await h.page.goto(base + '#/g/g1/balances'); await h.page.waitForSelector('#fundcard');
+  assert.match(await h.page.locator('#fundcard').innerText(), /₹12,000 left/); await shot('card');
+  const s = await h.state(), b = {};
+  for (const e of Object.values(s.expenses)) { for (const k in e.paid) b[k] = (b[k] || 0) + e.paid[k]; for (const k in e.owed) b[k] = (b[k] || 0) - e.owed[k]; }
+  assert.deepEqual(b, { me1: 340000, dee1: -860000, pri1: 680000, rah1: -160000 });
+  await h.page.locator('[data-act=fund]').click();
+  assert.deepEqual(await h.page.locator('#fd [name=who]:checked').evaluateAll((l) => l.map((x) => x.value)), ['rah1'], 'asks the one who has not given');
+  await h.page.locator('#fd [name=amt]').fill('5000'); await h.page.locator('#fd button').click();
+  await h.page.waitForSelector('#fundcard:has-text("₹17,000 left")');
+  await h.page.getByText('Undo').click(); await h.page.waitForSelector('#fundcard:has-text("₹12,000 left")');
+});
+t('weights: Priya counts as 2 in new equal splits, old ones stay', { at: M, expenses: { e1: exp('e1', { me1: 120000 }, { me1: 60000, pri1: 60000 }) } }, async (h) => {
+  await h.page.locator('[data-act=weights]').click();
+  await h.page.locator('#wt [name=pri1]').selectOption('2');
+  if (process.env.SHOT) await h.page.screenshot({ path: process.env.SHOT + '/weights-sheet.png' });
+  await h.page.locator('#wt button').click();
+  await h.page.waitForSelector('text=counts as 2');
+  if (process.env.SHOT) await h.page.screenshot({ path: process.env.SHOT + '/weights-people.png' });
+  await h.page.goto(base + '#/add?g=g1'); await h.page.locator('#smart').fill('dinner 1000 split with everyone');
+  await h.page.waitForSelector('text=Priya × 2');
+  await h.page.waitForSelector('.split-row:has-text("Priya"):has-text("₹400")');
+  if (process.env.SHOT) await h.page.screenshot({ path: process.env.SHOT + '/weights-form.png', fullPage: true });
+  await h.page.locator('#save').click(); await h.page.waitForSelector('[data-mic]');
+  const s = await h.state(), n = Object.values(s.expenses).find((e) => e.id !== 'e1');
+  assert.deepEqual(n.owed, { me1: 20000, dee1: 20000, pri1: 40000, rah1: 20000 });
+  assert.deepEqual(s.expenses.e1.owed, { me1: 60000, pri1: 60000 });
+  assert.ok(s.groups.g1.metaAt > 0, 'travels with the group settings');
+});
+
+t('save: a second tap before the next page is drawn does nothing', { at: '#/add?g=g1' }, async (h) => {
+  await h.page.locator('#smart').fill('dinner 1200'); await h.tick(2600);
+  const hit = await h.page.evaluate(async () => {
+    const b = [...document.querySelectorAll('[data-payer], [data-cat]')].find((x) => x.getClientRects().length); b.scrollIntoView({ block: 'center' });
+    const r = b.getBoundingClientRect(), at = () => document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2), before = b.contains(at());
+    document.querySelector('#save').click(); for (let i = 0; i < 50; i++) await null;
+    const el = at(); if (b.contains(el)) b.click();
+    return [before, b.isConnected, b.contains(el)];
+  });
+  assert.deepEqual(hit, [true, true, false]);
+  await h.page.waitForFunction(() => location.hash.startsWith('#/g/')); await h.tick(700);
+  assert.equal(Object.keys((await h.state()).expenses).length, 1);
+  await h.page.evaluate(() => { location.hash = '#/add?g=g1'; }); await h.page.waitForSelector('#smart'); await h.page.locator('#smart').click(); // the next form can be used
+});
+
+// A phone with notifications on, after the push key was replaced. The push service is played here.
+for (const [name, fail] of [['', false], [', also when the first try has no internet', true]]) t('notifications: a new push key is taken up by itself' + name, { at: '#/groups', settings: { push: 'https://fcm.googleapis.com/old', pushAt: T0 } }, async (h) => {
+  const posts = []; let down = fail;
+  await h.page.route((u) => u.pathname === '/push/sub', (r) => { posts.push(r.request().postDataJSON()); return r.fulfill({ json: {}, headers: { 'Access-Control-Allow-Origin': '*' } }); });
+  await h.page.exposeFunction('isDown', () => down);
+  await h.page.addInitScript(() => {
+    const sub = (endpoint) => ({ endpoint, unsubscribe: async () => { sessionStorage.sub = ''; return true; } });
+    sessionStorage.sub ??= 'https://fcm.googleapis.com/old';
+    const pushManager = { getSubscription: async () => (sessionStorage.sub ? sub(sessionStorage.sub) : null), subscribe: async (o) => {
+      if (sessionStorage.sub) throw new DOMException('another key', 'InvalidStateError'); if (await window.isDown()) throw new DOMException('no network', 'AbortError');
+      sessionStorage.key = btoa(String.fromCharCode(...o.applicationServerKey)); return sub(sessionStorage.sub = 'https://fcm.googleapis.com/new'); } };
+    Object.defineProperty(navigator, 'serviceWorker', { value: { ready: Promise.resolve({ pushManager }), register: async () => ({}), addEventListener() {} } });
+    Object.defineProperty(window, 'PushManager', { value: class {} });
+    Object.defineProperty(window, 'Notification', { value: { permission: 'granted', requestPermission: async () => 'granted' } });
+  });
+  const start = async () => { await h.page.reload(); await h.page.waitForSelector('#nav a'); await h.tick(4000); await h.page.waitForTimeout(200); };
+  await start();
+  if (fail) { assert.equal((await h.state()).settings.push, 'https://fcm.googleapis.com/old', 'tries again later'); down = false; await start(); }
+  assert.equal((await h.state()).settings.push, 'https://fcm.googleapis.com/new');
+  assert.deepEqual(posts.filter((p) => p.off).map((p) => p.endpoint), ['https://fcm.googleapis.com/old']);
+  assert.ok(posts.some((p) => p.endpoint.endsWith('/new') && !p.off));
+  const n = posts.length; await start(); assert.equal(posts.length, n, 'only once');
+});
+
+// Each case has its own browser context, so four at a time do not see each other.
+await Promise.all(Array.from({ length: 4 }, async () => { while (jobs.length) await jobs.shift()(); }));
+await browser.close(); srv.close();
+console.log(`\n${pass} passed, ${fail} failed`);
+process.exit(fail ? 1 : 0);

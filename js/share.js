@@ -1,5 +1,6 @@
 // Sharing without a server: WhatsApp text, UPI deep links, and whole groups packed into a URL.
 import { fmt } from './money.js';
+import { CURS, ID } from './merge.js';
 
 export const waLink = (text, phone = '') => `https://wa.me/${String(phone).replace(/\D/g, '').replace(/^(\d{10})$/, '91$1')}?text=${encodeURIComponent(text)}`;
 
@@ -9,8 +10,8 @@ export function upiLink({ upi, name, amount, note }) {
 }
 
 async function deflate(str) {
-  const cs = new Blob([str]).stream().pipeThrough(new CompressionStream('deflate-raw'));
-  const buf = new Uint8Array(await new Response(cs).arrayBuffer());
+  // Phones before iOS 16.4 cannot compress: their link is longer, and every phone can read it.
+  const buf = globalThis.CompressionStream ? new Uint8Array(await new Response(new Blob([str]).stream().pipeThrough(new CompressionStream('deflate-raw'))).arrayBuffer()) : new TextEncoder().encode(str);
   let bin = '';
   for (const b of buf) bin += String.fromCharCode(b);
   return btoa(bin).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
@@ -18,6 +19,8 @@ async function deflate(str) {
 async function inflate(b64) {
   const bin = atob(b64.replace(/-/g, '+').replace(/_/g, '/'));
   const buf = Uint8Array.from(bin, (c) => c.charCodeAt(0));
+  if (bin.startsWith('{"')) return new TextDecoder().decode(buf);
+  if (!globalThis.DecompressionStream) throw new Error('Old phone');
   const ds = new Blob([buf]).stream().pipeThrough(new DecompressionStream('deflate-raw'));
   return new Response(ds).text();
 }
@@ -29,13 +32,18 @@ export async function packGroup(state, gid) {
   const ix = Object.fromEntries(ids.map((id, i) => [id, i]));
   const mapObj = (o) => Object.entries(o).map(([k, v]) => [ix[k], v]);
   const ex = Object.values(state.expenses).filter((e) => e.gid === gid && !e.deleted).map((e) => [e.desc, e.amount, e.date, e.category, mapObj(e.paid), mapObj(e.owed), e.kind === 'settle' ? 1 : 0]);
-  const data = { n: g.name, p: ids.map((id) => [state.people[id]?.name || '?', state.people[id]?.upi || '']), m: g.members.map((id) => ix[id]), e: ex, by: ix[state.me] };
+  const data = { id: gid, t: Date.now(), n: g.name, p: ids.map((id) => [state.people[id]?.name || '?', state.people[id]?.upi || '']), m: g.members.map((id) => ix[id]), e: ex, by: ix[state.me], c: g.cur || state.settings?.cur || '₹', r: (g.removed || []).filter((id) => id in ix).map((id) => ix[id]) };
   return deflate(JSON.stringify(data));
 }
 export async function unpackGroup(code) {
   const d = JSON.parse(await inflate(code));
-  if (!d || !Array.isArray(d.p) || !Array.isArray(d.e)) throw new Error('Bad link');
-  return d;
+  const list = (v, ok) => Array.isArray(v) && v.every(ok), who = (i) => Number.isInteger(i) && i >= 0 && i < d.p.length;
+  const parts = (v) => list(v, (x) => Array.isArray(x) && who(x[0]) && Number.isFinite(x[1]));
+  if (!d || !list(d.p, (x) => Array.isArray(x) && typeof x[0] === 'string') || !list(d.m, who) || !list(d.r || [], who)
+    || !list(d.e, (x) => Array.isArray(x) && Number.isFinite(x[1]) && Number.isFinite(x[2]) && parts(x[4]) && parts(x[5]))) throw new Error('Bad link');
+  // The currency goes into the page as it is, so only a known one is taken. Links made before it was sent have none.
+  // Group id and time made: they tell a newer link for a group already here from the same one again.
+  return { ...d, id: typeof d.id === 'string' && ID.test(d.id) ? d.id : null, t: Number.isFinite(d.t) ? d.t : 0, n: String(d.n || 'Group'), c: [d.c, d.c + ' '].find((c) => CURS.has(c)) || null, r: d.r || [] };
 }
 
 export function groupSummaryText({ group, transfers, totals, name, cur, url }) {
@@ -75,10 +83,12 @@ export function splitwiseRows(text) {
   const names = h.slice(5);
   const out = [];
   for (const r of rows.slice(1)) {
-    if (!r[0] || /total balance/i.test(r[1] || '') || isNaN(Date.parse(r[0]))) continue;
-    const nets = names.map((n, i) => [n, Math.round(parseFloat(r[5 + i] || '0') * 100)]).filter(([, v]) => v);
-    const cost = Math.round(parseFloat(r[3]) * 100);
-    out.push({ date: Date.parse(r[0]), desc: r[1] || 'Expense', category: (r[2] || '').toLowerCase(), amount: cost, nets, settle: /^payment$/i.test(r[2] || '') });
+    const at = new Date(`${r[0].trim().slice(0, 10)}T12:00`).getTime() || Date.parse(r[0]); // noon here: the day is right in every time zone
+    if (!r[0] || /total balance/i.test(r[1] || '') || isNaN(at)) continue;
+    const num = (v) => Math.round(parseFloat(String(v || '0').replace(/,/g, '')) * 100) || 0;
+    const parts = names.map((_, i) => [i, num(r[5 + i])]).filter(([, v]) => v), nets = parts.map(([i, v]) => [names[i], v]);
+    const cost = num(r[3]);
+    out.push({ cur: (r[4] || '').trim(), parts, date: at, desc: r[1] || 'Expense', category: (r[2] || '').toLowerCase(), amount: cost, nets, settle: /^payment$/i.test(r[2] || '') });
   }
   return { names, rows: out };
 }

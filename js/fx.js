@@ -70,5 +70,7 @@ export function burst(x, y, n = 18) {
 export function transition(update, dir = 'fwd') {
   if (calm() || !document.startViewTransition) return update();
   document.documentElement.dataset.dir = dir;
-  return document.startViewTransition(update).finished.catch(() => {});
+  const vt = document.startViewTransition(update);
+  vt.ready.catch(() => {}); // rejects when the next tap cuts the animation short; the page itself is fine
+  return vt.finished.catch(() => {});
 }

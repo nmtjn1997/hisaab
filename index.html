@@ -18,8 +18,34 @@
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,600;12..96,700;12..96,800&family=Inter:wght@400;500;600;700&display=swap">
+<!-- media=print keeps a slow font server from holding up the first paint; app.js turns it on once loaded -->
+<link id="fonts" media="print" rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,600;12..96,700;12..96,800&family=Inter:wght@400;500;600;700&display=swap">
 <link rel="stylesheet" href="css/app.css">
+<!-- Every file js/app.js imports, asked for at once: one round trip, not four. -->
+<link rel="modulepreload" href="js/app.js">
+<link rel="modulepreload" href="js/store.js">
+<link rel="modulepreload" href="js/money.js">
+<link rel="modulepreload" href="js/history.js">
+<link rel="modulepreload" href="js/backup.js">
+<link rel="modulepreload" href="js/merge.js">
+<link rel="modulepreload" href="js/parse.js">
+<link rel="modulepreload" href="js/hindi.js">
+<link rel="modulepreload" href="js/icons.js">
+<link rel="modulepreload" href="js/sync.js">
+<link rel="modulepreload" href="js/push.js">
+<link rel="modulepreload" href="js/push-key.js">
+<link rel="modulepreload" href="js/webpush.js">
+<link rel="modulepreload" href="js/account.js">
+<link rel="modulepreload" href="js/google-id.js">
+<link rel="modulepreload" href="js/fx.js">
+<link rel="modulepreload" href="js/voice.js">
+<link rel="modulepreload" href="js/search.js">
+<link rel="modulepreload" href="js/telemetry.js">
+<link rel="modulepreload" href="js/scrub.js">
+<link rel="modulepreload" href="js/repeat.js">
+<link rel="modulepreload" href="js/flags.js">
+<link rel="modulepreload" href="js/travel.js">
+<link rel="modulepreload" href="js/share.js">
 <script>try{var t=JSON.parse(localStorage.getItem('hisaab:v1')||'{}').settings?.theme||'system';if(t==='system')t=matchMedia('(prefers-color-scheme: light)').matches?'light':'dark';document.documentElement.dataset.theme=t}catch(e){}</script>
 </head>
 <body>

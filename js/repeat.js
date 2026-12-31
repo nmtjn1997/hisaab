@@ -1,6 +1,8 @@
 // Recurring expenses. The original expense is the template; each run is a copy with a
 // deterministic id (template id + date), so two phones in a live group never double-add.
 
+import { allocate } from './money.js';
+
 export function nextDate(ts, every) {
   const d = new Date(ts);
   if (every === 'week') { d.setDate(d.getDate() + 7); return d.getTime(); }
@@ -33,4 +35,23 @@ export function dueRepeats(expenses, now = Date.now()) {
     }
   }
   return out;
+}
+
+/** Who on this expense had left the group by `date`. */
+export const leftBy = (e, date, g) => [...new Set([...Object.keys(e.paid), ...Object.keys(e.owed)])].filter((id) => (g?.removed || []).includes(id) && date >= (g.gone?.[id] || 0));
+
+/**
+ * Money fields for a copy due on `date`. People who left by then are not charged: the others share
+ * the same total in their old proportions. Null when it cannot go on, because a payer left or nobody
+ * is left to share it.
+ */
+export function repeatMoney(e, date, g) {
+  const left = leftBy(e, date, g);
+  if (!left.length) return { paid: e.paid, owed: e.owed, split: e.split, items: e.items };
+  if (left.some((id) => e.paid[id])) return null;
+  const stay = (o) => Object.fromEntries(Object.entries(o || {}).filter(([id]) => !left.includes(id)));
+  const owed = allocate(e.amount, stay(e.owed));
+  if (!Object.keys(owed).length) return null;
+  const parts = e.split?.mode === 'equal' || e.split?.mode === 'shares';
+  return { paid: e.paid, owed, split: parts ? { mode: e.split.mode, parts: stay(e.split.parts) } : { mode: 'exact', parts: owed }, items: null };
 }

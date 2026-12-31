@@ -28,11 +28,28 @@ export async function register(nudgeText) {
 
 export async function enable(nudgeText) {
   if (await Notification.requestPermission() !== 'granted') return false;
-  const reg = await navigator.serviceWorker.ready;
-  const sub = (await reg.pushManager.getSubscription()) || (await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: key() }));
-  S.state.settings.push = sub.endpoint;
+  await subscribe();
   await register(nudgeText);
   return true;
+}
+
+// A subscription works only with the key it was made with, so one made with another key is replaced.
+async function subscribe() {
+  const { pushManager } = await navigator.serviceWorker.ready, set = S.state.settings;
+  let sub = await pushManager.getSubscription();
+  if (sub && set.pushKey !== VAPID_PUBLIC) { await sub.unsubscribe(); sub = null; }
+  sub ||= await pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: key() });
+  Object.assign(set, { push: sub.endpoint, pushKey: VAPID_PUBLIC });
+}
+
+/** At app start, with notifications on: a new key is taken up, else the server is told once a day. */
+export async function keepUp(nudgeText) {
+  const set = S.state.settings, old = set.push;
+  if (set.pushKey !== VAPID_PUBLIC) {
+    await subscribe();
+    await register(nudgeText);
+    if (old !== set.push) await post('sub', { endpoint: old, off: true });
+  } else if (Date.now() - (set.pushAt || 0) > 864e5) await register(nudgeText);
 }
 
 export async function disable() {

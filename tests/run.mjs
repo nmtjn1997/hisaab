@@ -1,6 +1,12 @@
+import { readAmount } from '../js/money.js';
+import { scrub } from '../js/scrub.js';
 // node tests/run.mjs  (no deps)
+import { execFileSync } from 'node:child_process';
+import { mkdtempSync, readdirSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import assert from 'node:assert/strict';
-import { parseExpense } from '../js/parse.js';
+import { parseExpense, sayAgain, splitExpenses, correctName, fixSaid, sameSound } from '../js/parse.js';
 import { computeOwed, balances, simplify, allocate, sumVals, fmt } from '../js/money.js';
 
 const people = [
@@ -23,6 +29,97 @@ t('even split default whole group', () => {
   assert.equal(d.amount, 80000); assert.equal(d.desc, 'Dinner'); assert.equal(d.category, 'food');
   assert.deepEqual(d.paid, { me: 80000 });
   assert.deepEqual(d.owed, { me: 20000, dee: 20000, rah: 20000, pri: 20000 });
+});
+t('several expenses in one go are cut apart, single ones never', () => {
+  const singles = readFileSync(new URL('./sentences.txt', import.meta.url), 'utf8').split('\n').filter((l) => l && l[0] !== '#').map((l) => l.split('|')[0]);
+  assert.deepEqual(singles.filter((x) => splitExpenses(x, ctx).length > 1), []);
+  for (const x of ['lunch 500 | dinner 1200', 'breakfast 200 | lunch 500 | dinner 900', '500 lunch | 1200 dinner', 'lunch 500 paid by Rahul | dinner 1200 paid by Priya', 'Rahul ne lunch 500 diya | dinner 1200 Priya ne diya'])
+    assert.equal(splitExpenses(x.replaceAll(' | ', ' '), ctx).join(' | '), x);
+  for (const x of ['taxi 300 | hotel 5000', 'petrol 500 | chai 60', 'cab 300 | cab 200']) assert.equal(splitExpenses(x.replace(' | ', ' and '), ctx).join(' | '), x);
+  const some = splitExpenses('dinner 1200 and Amit 300, taxi 200', ctx);
+  assert.deepEqual([...some], ['dinner 1200 and Amit 300', 'taxi 200']); assert.deepEqual(some.unsure, ['Amit 300']);
+  assert.deepEqual([...splitExpenses('pizza 900 and kokum 100', ctx, true)], ['pizza 900', 'kokum 100']);
+  assert.equal(splitExpenses('hotel 5000 and room 204', ctx).unsure, undefined);
+  for (const x of ['dinner 1200 no lunch 1200', 'dinner 1200 paid 700 by me and 500 by Rahul', 'hotel 12000 and gst 2160', 'dinner 1200, Rahul 300 and Priya 900']) assert.equal(splitExpenses(x, ctx).length, 1, x);
+});
+t('several expenses said in one go, mostly in Hindi, each come out right', () => {
+  const id = { me: 'me', Rahul: 'rah', Priya: 'pri', Deepak: 'dee', all: 'dee+me+pri+rah' }, set = (x) => x.split('+').map((w) => id[w] || w).sort().join('+'), keys = (o) => Object.keys(o).filter((k) => o[k]).sort().join('+'), wrong = [];
+  for (const l of readFileSync(new URL('./several-sentences.txt', import.meta.url), 'utf8').split('\n').filter((x) => x && x[0] !== '#')) {
+    const [said, want] = l.split('|').map((x) => x.trim()), got = splitExpenses(said, ctx).map((x) => { const d = P(x); return [d.amount / 100, keys(d.paid), keys(d.split.parts)].join(':'); }).join(' ; ');
+    if (got !== want.split(' ; ').map((x) => { const [a, p, w] = x.split(':'); return [a, set(p), set(w)].join(':'); }).join(' ; ')) wrong.push(`${said}: ${got}`);
+  }
+  assert.deepEqual(wrong, []);
+  assert.deepEqual([...splitExpenses('चाय 40', ctx)], ['चाय 40']); // a single one stays as it was said
+});
+t('friends named in Hindi script are found, without asking', () => {
+  const list = 'श्रेया Shreya|हिमांशी Himanshi|अक्षय Akshay|नमित Namit|रोहित Rohit|मोहित Mohit|अंकित Ankit|अनिकेत Aniket|ऋषभ Rishabh|ऋतिक Hrithik|कृष्णा Krishna|विवेक Vivek|विकास Vikas|वैभव Vaibhav|यश Yash|जतिन Jatin|निखिल Nikhil|सौरभ Saurabh|गौरव Gaurav|अभिषेक Abhishek|आयुष Ayush|आदित्य Aditya|अर्जुन Arjun|करण Karan|किरण Kiran|पूजा Pooja|नेहा Neha|स्नेहा Sneha|अंजलि Anjali|दिव्या Divya|काव्या Kavya|रिया Riya|सिया Siya|तान्या Tanya|ईशा Isha|निशा Nisha|मेघा Megha|शिवम Shivam|शुभम Shubham|सुमित Sumit|अमित Amit|अनुज Anuj|मनीष Manish|मनोज Manoj|पंकज Pankaj|संजय Sanjay|विजय Vijay|अजय Ajay|राजेश Rajesh|राकेश Rakesh|मुकेश Mukesh|सुरेश Suresh|रमेश Ramesh|दिनेश Dinesh|हर्ष Harsh|हर्षित Harshit|कार्तिक Kartik|तुषार Tushar|कुणाल Kunal|सिद्धार्थ Siddharth|पार्थ Parth|प्रतीक Prateek|प्रणव Pranav|ध्रुव Dhruv|इशान Ishaan|वरुण Varun|तरुण Tarun|लक्ष्य Lakshya|ज्योति Jyoti|स्वाति Swati|कीर्ति Kirti|श्वेता Shweta|सोनाली Sonali|पलक Palak|खुशी Khushi|मुस्कान Muskan|साक्षी Sakshi|जयंत Jayant|फैजान Faizan'.split('|').map((x) => x.split(' '));
+  const people = [{ id: 'me', name: 'Zubin' }, ...list.map(([, e]) => ({ id: e, name: e }))], c = { people, members: people.map((p) => p.id), me: 'me' };
+  assert.deepEqual(list.filter(([h, e]) => { const d = parseExpense(`${h} ने खाना 500 दिया`, c); return Object.keys(d.paid).join() !== e || !sameSound(d.heard.find((x) => x.id === e).word, e); }), []);
+  for (const [a, b] of ['Karan Kiran', 'Manish Manisha', 'Ankit Ankita', 'Neha Nehal', 'Deepak Deepa', 'Riya Rima'].map((x) => x.split(' '))) assert.equal(sameSound(a, b), false, a);
+});
+t('money going back is told from an expense, and goes the right way', () => {
+  const name = { me: 'me', rah: 'Rahul', pri: 'Priya', dee: 'Deepak' }, wrong = [];
+  for (const l of readFileSync(new URL('./paybacks.txt', import.meta.url), 'utf8').split('\n').filter((x) => x && x[0] !== '#')) {
+    const [said, want] = l.split('|').map((x) => x.trim()), d = P(said), who = (o) => Object.keys(o).filter((k) => o[k]).map((k) => name[k] || k).join('+');
+    const got = d.kind === 'settle' ? `${who(d.paid)} > ${who(d.split.parts)} ${d.amount / 100}` : 'expense'; if (got !== want) wrong.push(`${said}: ${got}`);
+  }
+  assert.deepEqual(wrong, []);
+});
+t('an expense put right by a second sentence in Hindi', () => {
+  const id = { me: 'me', Rahul: 'rah', Priya: 'pri', Deepak: 'dee', all: 'dee+me+pri+rah' }, set = (x) => x.split('+').map((w) => id[w]).sort().join('+'), keys = (o) => Object.keys(o).filter((k) => o[k]).sort().join('+'), wrong = [];
+  for (const l of readFileSync(new URL('./corrections.txt', import.meta.url), 'utf8').split('\n').filter((x) => x && x[0] !== '#')) {
+    const [first, then, amount, paid, who] = l.split('|').map((x) => x.trim()), text = correctName(first, then, ctx)?.text ?? sayAgain(first, then, ctx) ?? `${first}, ${then}`, d = P(text);
+    if ([d.amount / 100, keys(d.paid), keys(d.split.parts)].join() !== [amount, set(paid), set(who === 'all' ? 'me+Rahul+Priya+Deepak' : who)].join() || splitExpenses(text, ctx).length > 1) wrong.push(`${first} >> ${then}: ${text}`);
+  }
+  assert.deepEqual(wrong, []);
+});
+t('everyday things said in Hindi script get their category', () => {
+  const want = { food: 'मैगी वाइन शराब जूस पान नूडल्स आइसक्रीम चिकन मछली पकोड़े', travel: 'स्कूटर स्कूटी बाइक विला रिसॉर्ट बोट क्रूज रिक्शा', fun: 'मसाज क्लब कसीनो स्कूबा सफारी सिगरेट हुक्का', shopping: 'सनस्क्रीन टोपी जूते तौलिया चप्पल', fuel: 'पंचर गैस', groceries: 'फल ब्रेड अंडे किराना', health: 'दवाइयां अस्पताल' };
+  for (const [cat, words] of Object.entries(want)) for (const w of words.split(' ')) { const d = P(w + ' 300'); assert.equal(d.category, cat, w); assert.equal(d.newNames.length, 0, w); }
+  assert.equal(P('dinner hazaar do sau').amount, 120000); assert.equal(P('ऑटो सौ').amount, 10000);
+});
+t('index.html preloads every file the app starts with, and no other', () => {
+  const seen = new Set(), walk = (f) => { if (seen.has(f)) return; seen.add(f); for (const m of readFileSync(new URL('../js/' + f, import.meta.url), 'utf8').matchAll(/^(?:import|export)[^;]*?from '\.\/([\w-]+\.js)'/gm)) walk(m[1]); };
+  walk('app.js');
+  assert.deepEqual([...readFileSync(new URL('../index.html', import.meta.url), 'utf8').matchAll(/modulepreload" href="js\/([\w-]+\.js)"/g)].map((m) => m[1]).sort(), [...seen].sort());
+});
+t('the published site holds no hidden or private files', () => {
+  const out = mkdtempSync(join(tmpdir(), 'hisaab-site-'));
+  try {
+    execFileSync(new URL('../scripts/site.sh', import.meta.url).pathname, [out]);
+    const files = readdirSync(out, { recursive: true }).map(String);
+    assert.deepEqual(files.filter((f) => /(^|\/)\.|\.(md|sh|toml)$|^(worker|tests|scripts)/.test(f)), []);
+    assert.ok(files.includes('index.html') && files.includes('js/app.js'));
+  } finally { rmSync(out, { recursive: true, force: true }); }
+});
+t('two windows: each change is kept, and both editing one record keeps the newer', () => {
+  const E = (d, u, x = {}) => ({ desc: d, updatedAt: u, ...x }), base = { me: 'a', lastGroup: 'g', expenses: { p: E('p', 1), q: E('q', 1), r: E('r', 1) }, settings: { theme: 'dark', cur: '₹', flags: { x: true } }, history: { g: [{ at: 1 }] } };
+  const mine = structuredClone(base), theirs = structuredClone(base);
+  Object.assign(mine.expenses, { p: E('p mine', 5), r: E('r mine', 9), n1: E('n1', 5) }); mine.settings.theme = 'light'; mine.history.g.push({ at: 3 }); mine.lastGroup = 'g2';
+  Object.assign(theirs.expenses, { q: E('q', 6, { deleted: true }), r: E('r theirs', 7), n2: E('n2', 5) }); delete theirs.settings.flags; theirs.settings.cur = '$'; theirs.history.g.push({ at: 2 });
+  const kept = mine.expenses, out = absorb(mine, base, theirs);
+  assert.equal(out, mine); assert.equal(out.expenses, kept);
+  assert.deepEqual(Object.fromEntries(Object.entries(out.expenses).map(([k, v]) => [k, v.deleted ? 'gone' : v.desc])), { p: 'p mine', q: 'gone', r: 'r mine', n1: 'n1', n2: 'n2' });
+  assert.deepEqual(out.settings, { theme: 'light', cur: '$' }); assert.deepEqual(out.history.g, [{ at: 1 }, { at: 2 }, { at: 3 }]); assert.equal(out.lastGroup, 'g2');
+  assert.equal(absorb({ ...structuredClone(base), expenses: { r: E('old', 2) } }, base, { ...structuredClone(base), expenses: { r: E('new', 3) } }).expenses.r.desc, 'new');
+});
+t('amount boxes read commas, signs and spaces', () => {
+  for (const [v, want] of [['1,200', 120000], ['₹1,200.50', 120050], ['Rs. 500', 50000], ['rs 1,25,000', 12500000], [' 1 200 ', 120000], ['0.5', 50], ['', 0], ['abc', 0], [undefined, 0], [750, 75000]]) assert.equal(readAmount(v), want, String(v));
+});
+t('the same expense said again replaces what it names and keeps the rest', () => {
+  const again = (a, b) => { const d = P(sayAgain(a, b, ctx) ?? a + ', ' + b); return [d.desc, d.amount / 100, Object.keys(d.paid).join('+'), Object.keys(d.owed).sort().join('+')].join(' | '); };
+  const all = 'dee+me+pri+rah';
+  for (const [a, b, want] of [
+    ['dinner 1200 paid by Priya', 'dinner 1200 paid by Priya', `Dinner | 1200 | pri | ${all}`],
+    ['dinner 1200 paid by Priya', 'dinner 1500', `Dinner | 1500 | pri | ${all}`],
+    ['dinner 1200 paid by Priya', 'dinner 1200 paid by Rahul', `Dinner | 1200 | rah | ${all}`],
+    ['dinner 1200 with Priya', 'dinner 1200 with Rahul', 'Dinner | 1200 | me | me+rah'],
+    ['diner 1200', 'dinner 1200 paid by Rahul', `Dinner | 1200 | rah | ${all}`],
+    ['dinner 1200 with Priya', 'dinner 1500 paid by Rahul', 'Dinner | 1500 | rah | me+pri'],
+    ['dinner 1200 with Priya yesterday', 'dinner 1500 paid by Rahul', 'Dinner | 1500 | rah | me+pri'],
+    ['dinner', 'dinner 1200', `Dinner | 1200 | me | ${all}`],
+  ]) assert.equal(again(a, b), want, `${a} + ${b}`);
+  for (const b of ['paid by Priya', 'and dinner 100', 'plus 50 tip', 'actually 1500', 'taxi 300']) assert.equal(sayAgain('dinner 1200', b, ctx), null, b);
 });
 t('spoken words + n ways', () => {
   const d = P('dinner eighty dollars split four ways');
@@ -398,6 +495,15 @@ t('shared by / split by / used by are who owes, not who paid', () => {
 });
 
 import { routeOf } from '../js/telemetry.js';
+t('crash texts carry no names, links or keys, and still say where', () => {
+  let bad; try { JSON.parse('Priya owes 500 for dinner'); } catch (e) { bad = e; }
+  assert.ok(!/Priya/.test(scrub(bad.message)) && !/Priya/.test(scrub(bad.stack)));
+  const key = 'k'.repeat(23) + '1';
+  assert.ok(!scrub(`Failed at https://x.dev/#/join/abcd1234~${key}`).includes('abcd1234'));
+  assert.ok(!scrub('bad ' + key).includes('kkk'));
+  assert.equal(scrub("'Rahul Sharma 1200' is not a valid selector"), "'…' is not a valid selector");
+  for (const x of ["Cannot read properties of undefined (reading 'foo')", 'TypeError: x is not a function\n    at saveDraft (https://gethisaab.pages.dev/js/app.js:1766:12)']) assert.equal(scrub(x), x);
+});
 t('telemetry routes never carry ids or keys', () => {
   assert.equal(routeOf('/g/abc123/balances'), '/g/:id/balances');
   assert.equal(routeOf('/join/grp1~SECRETKEY?as=x'), '/join/:id');
@@ -608,6 +714,92 @@ const mem = new Map();
 globalThis.localStorage ||= { getItem: (k) => mem.get(k) ?? null, setItem: (k, v) => mem.set(k, String(v)), removeItem: (k) => mem.delete(k) };
 globalThis.addEventListener ||= () => {};
 const Store = await import('../js/store.js');
+t('a link that was changed by hand is refused, and an unknown currency is dropped', async () => {
+  const { packGroup, unpackGroup } = await import('../js/share.js'), P = (id) => ({ id, name: id });
+  const state = (cur, owed = { a: 50, b: 50 }) => ({ me: 'a', settings: { cur: '₹' }, people: { a: P('a'), b: P('b') }, groups: { g: { id: 'g', name: 'G', members: ['a', 'b'], removed: ['b'], cur } }, expenses: { e: { id: 'e', gid: 'g', desc: 'x', amount: 100, date: 1, category: 'food', paid: { a: 100 }, owed } } });
+  const ok = await unpackGroup(await packGroup(state('$'), 'g')); assert.deepEqual([ok.c, ok.r], ['$', [1]]);
+  assert.equal((await unpackGroup(await packGroup(state('<img src=x>'), 'g'))).c, null);
+  await assert.rejects(async () => unpackGroup(await packGroup(state('$', { a: 'lots' }), 'g')));
+});
+t('voice: people who share a first name', () => {
+  const ask = (names, text) => { const people = names.map((n, i) => ({ id: 'p' + i, name: n })), nm = (id) => people.find((p) => p.id === id)?.name || id, r = parseExpense(text, { people, members: people.map((p) => p.id), me: 'p0' }); return [r.amount / 100, Object.keys(r.paid).map(nm).join('+'), Object.keys(r.split.parts).map(nm).sort().join('+')]; };
+  const two = ['Namit', 'Rahul Jain', 'Rahul Mehta', 'Priya'], all = [...two].sort().join('+'), num = ['Namit', 'Rahul', 'Rahul 2', 'Priya'], nall = [...num].sort().join('+');
+  for (const [names, text, ...want] of [
+    [num, 'dinner 1200 paid by Rahul 2', 1200, 'Rahul 2', nall], [num, 'Rahul 2 paid 1200 for dinner', 1200, 'Rahul 2', nall], [num, 'Rahul paid 1200 for dinner', 1200, 'Rahul', nall],
+    [num, 'cab 300 with Rahul 2', 300, 'Namit', 'Namit+Rahul 2'], [num, 'cab 300 with Rahul and Rahul 2', 300, 'Namit', 'Namit+Rahul+Rahul 2'], [num, 'Rahul paid 2 thousand for hotel', 2000, 'Rahul', nall],
+    [two, 'dinner 1200 paid by Mehta', 1200, 'Rahul Mehta', all], [two, 'Mehta paid 1200 for dinner', 1200, 'Rahul Mehta', all], [two, 'cab 300 with Mehta', 300, 'Namit', 'Namit+Rahul Mehta'],
+    [two, 'Mehta sweets 500', 500, 'Namit', all], [['Namit', 'Rahul Jain', 'Priya Jain'], 'cab 300 with Rahul', 300, 'Namit', 'Namit+Rahul Jain'],
+    [['Rahul Jain', 'Priya', 'Rahul Mehta'], 'dinner 1200 paid by Rahul', 1200, 'Rahul Mehta', 'Priya+Rahul Jain+Rahul Mehta'],
+  ]) assert.deepEqual(ask(names, text), want, text);
+});
+t('voice: a name or amount put right by saying it', () => {
+  const names = ['Namit', 'Rahul', 'Priya', 'Deepak'], two = ['Namit', 'Rahul Jain', 'Rahul Mehta', 'Priya'];
+  for (const [list, first, then, amount, payer, owed] of [
+    [names,'dinner 1200 paid by Rahul','not Rahul, Priya',1200,'Priya','all'],[names,'dinner 1200 paid by Rahul','no not Rahul Priya',1200,'Priya','all'],[names,'dinner 1200 paid by Rahul','Priya not Rahul',1200,'Priya','all'],
+    [names,'dinner 1200 paid by Rahul','it was Priya not Rahul',1200,'Priya','all'],[names,'dinner 1200 paid by Rahul','sorry I meant Priya not Rahul',1200,'Priya','all'],[names,'dinner 1200 paid by Rahul','Priya instead of Rahul',1200,'Priya','all'],
+    [names,'dinner 1200 paid by Rahul','make it Priya instead of Rahul',1200,'Priya','all'],[names,'dinner 1200 paid by Rahul','Rahul nahi Priya',1200,'Priya','all'],[names,'dinner 1200 paid by Rahul','Rahul ki jagah Priya',1200,'Priya','all'],
+    [names,'dinner 1200 paid by Rahul','replace Rahul with Priya',1200,'Priya','all'],[names,'dinner 1200 paid by Rahul','not Rahul, me',1200,'Namit','all'],[names,'dinner 1200 paid by Rahul',"not Rahul, it's Zoya",1200,'new:zoya','all+new:zoya'],
+    [names,'cab 300 with Rahul','not Rahul, Priya',300,'Namit','Namit+Priya'],[names,'cab 300 with Rahul','with Priya not Rahul',300,'Namit','Namit+Priya'],[names,'cab 300 with Rahul','not with Rahul, with Priya',300,'Namit','Namit+Priya'],
+    [two,'cab 300 with Rahul Jain','not Rahul Jain, Rahul Mehta',300,'Namit','Namit+Rahul Mehta'],[two,'cab 300 with Rahul',"not Rahul Jain, it's Rahul Mehta",300,'Namit','Namit+Rahul Mehta'],[two,'cab 300 with Rahul','change Rahul Jain to Rahul Mehta',300,'Namit','Namit+Rahul Mehta'],[two,'cab 300 with Rahul','not Jain, Mehta',300,'Namit','Namit+Rahul Mehta'],
+    [names,'dinner 1200','not Rahul',1200,'Namit','Deepak+Namit+Priya'],[names,'dinner 1200 paid by Priya','with everyone not Rahul',1200,'Priya','Deepak+Namit+Priya'],[names,'cab 300 with Rahul','and Priya',300,'Namit','Namit+Priya+Rahul'],
+    [names,'dinner 1200 paid by Rahul','change amount to 1500',1500,'Rahul','all'],[names,'dinner 1200 paid by Rahul','change 1200 to 1500',1500,'Rahul','all'],[names,'dinner 1200 paid by Rahul','not 1200, 1500',1500,'Rahul','all'],[names,'dinner 1200 paid by Rahul','1500 not 1200',1500,'Rahul','all'],
+  ]) {
+    const people = list.map((n, i) => ({ id: 'p' + i, name: n })), ctx = { people, members: people.map((p) => p.id), me: 'p0' }, nm = (ids) => ids.map((id) => people.find((p) => p.id === id)?.name || id).sort().join('+');
+    const r = parseExpense(correctName(first, then, ctx)?.text ?? sayAgain(first, then, ctx) ?? `${first}, ${then}`, ctx);
+    const want = owed.startsWith('all') ? [...list, ...owed.split('+').slice(1)].sort().join('+') : owed;
+    assert.deepEqual([r.amount / 100, nm(Object.keys(r.paid)), nm(Object.keys(r.split.parts))], [amount, payer, want], `${first} >> ${then}`);
+  }
+  const ctx = { people: [{ id: 'a', name: 'Namit' }, { id: 'b', name: 'Priya' }], members: ['a', 'b'], me: 'a' };
+  assert.deepEqual(Object.keys(parseExpense('cab 300 with everyone not Priya', ctx).split.parts), ['a']);
+  const four = names.map((n, i) => ({ id: 'p' + i, name: n })), c4 = { people: four, members: four.map((p) => p.id), me: 'p0' };
+  for (const [said, want] of [['dinner 1200 paid by Rahul not Rahul Priya', 'dinner 1200 paid by Priya'], ['dinner 1200 paid by Rahul, sorry I meant Priya not Rahul', 'dinner 1200 paid by Priya'], ['cab 300 with Rahul Rahul nahi Priya', 'cab 300 with Priya'], ['cab 300 with Rahul Priya instead of Rahul', 'cab 300 with Priya'],
+    ...['dinner 1200 paid by Rahul with Priya not Rahul', 'dinner 1200 with everyone not Rahul Priya', 'cab 300 with Rahul not Priya', 'dinner 1200 paid by Rahul, Priya did not eat', 'change 500 paid by Rahul'].map((x) => [x, x])]) assert.equal(fixSaid(said, c4), want, said);
+});
+t('the app keeps to what iPhones on iOS 15.0 can run', () => {
+  // Lookbehind (iOS 16.4) stops the whole app from loading; the others stop the screen that uses them.
+  const tooNew = /\(\?<[!=]|\.at\(|\.findLast|\.to(?:Sorted|Reversed|Spliced)\(|structuredClone|Object\.(?:hasOwn|groupBy)|withResolvers|fromAsync|AbortSignal\.(?:any|timeout)/;
+  const dir = new URL('../js/', import.meta.url), bad = readdirSync(dir).filter((f) => f.endsWith('.js')).flatMap((f) => readFileSync(new URL(f, dir), 'utf8').split('\n').flatMap((l, i) => (tooNew.test(l) ? [`${f}:${i + 1}`] : [])));
+  assert.deepEqual(bad, []);
+});
+t('account: what two phones changed in one group before they met is all kept, whoever saves first', () => {
+  const g = { id: 'g', name: 'Goa', members: ['me', 'r', 'p'], createdAt: 1, updatedAt: 10, metaAt: 10 }, base = { v: 1, me: 'me', people: Object.fromEntries(['me', 'r', 'p'].map((id) => [id, { id, name: id, createdAt: 1 }])), groups: { g }, expenses: {}, history: { g: [{ at: 1, eid: 'x' }] }, settings: {} };
+  const A = structuredClone(base), B = structuredClone(base);
+  // One phone renames, removes r and adds d; the other, a little later, sets a budget and adds h.
+  Object.assign(A.groups.g, { name: 'Goa 2027', nameAt: 20, members: ['me', 'r', 'p', 'd'], removed: ['r'], gone: { r: 21 }, metaAt: 21, updatedAt: 22 }); A.people.d = { id: 'd', name: 'Deepak', createdAt: 22 }; A.history.g.push({ at: 23, eid: 'a' });
+  Object.assign(B.groups.g, { budget: 5000, metaAt: 30, members: ['me', 'r', 'p', 'h'], updatedAt: 31 }); B.people.h = { id: 'h', name: 'Himi', createdAt: 31 }; B.history.g.push({ at: 32, eid: 'b' });
+  for (const [x, y] of [[A, B], [B, A]]) {
+    const m = mergeState(structuredClone(x), structuredClone(y)), r = m.groups.g;
+    assert.equal(r.name, 'Goa 2027'); assert.equal(r.budget, 5000); assert.deepEqual([...r.members].sort(), ['d', 'h', 'me', 'p', 'r']); assert.deepEqual(r.removed, ['r']);
+    assert.deepEqual(m.history.g.map((e) => e.at), [1, 23, 32]);
+    assert.deepEqual(mergeState(structuredClone(m), structuredClone(y)).groups.g.members.length, 5);
+  }
+  // Added back on the phone that knew: stays back.
+  const C = structuredClone(A); Object.assign(C.groups.g, { removed: [], gone: { r: -40 }, metaAt: 40, updatedAt: 40 });
+  assert.deepEqual(mergeState(structuredClone(A), C).groups.g.removed, []); assert.deepEqual(mergeState(structuredClone(C), A).groups.g.removed, []);
+  // Removed by the app before `gone`, which keeps only the list: it counts, unless the add-back came later.
+  const L = structuredClone(base); Object.assign(L.groups.g, { removed: ['p'], metaAt: 45 }); const N = structuredClone(C); N.groups.g.updatedAt = 60;
+  assert.deepEqual(mergeState(structuredClone(N), L).groups.g.removed, ['p']); assert.deepEqual(mergeState(structuredClone(L), N).groups.g.removed, ['p']);
+  const E = structuredClone(base); Object.assign(E.groups.g, { removed: ['r'], metaAt: 35 }); assert.deepEqual(mergeState(structuredClone(E), C).groups.g.removed, []);
+  // Deleted here, an older copy there: stays deleted.
+  const D = structuredClone(A); Object.assign(D.groups.g, { deleted: true, updatedAt: 50 }); assert.equal(mergeState(structuredClone(A), D).groups.g.deleted, true); assert.equal(mergeState(D, A).groups.g.deleted, true);
+});
+const mergeGroupT = await import('../js/merge.js');
+t('groups: a phone on the version before can remove someone who was added back, and its old list brings nobody back', () => {
+  const G = (meta) => mergeGroupT.cleanGroup({ name: 'G', members: ['a', 'b', 'c'], people: {}, expenses: {}, meta }), out = (a, b) => mergeGroupT.mergeGroup(G(a), G(b)).meta.removed;
+  const here = { removed: [], gone: { b: -50 }, at: 50 };
+  assert.deepEqual(out(here, { removed: ['b'], at: 60 }), ['b']); assert.deepEqual(out(here, { removed: ['b'], at: 40 }), []);
+  assert.deepEqual(out({ removed: ['c'], gone: { c: 50 }, at: 50 }, { removed: [], at: 60 }), ['c']);
+  assert.deepEqual(out(here, { removed: [], gone: { b: -50 }, at: 60 }), []);
+});
+t('groups: the latest change comes first, deleted expenses do not count, and 40 groups with 5,000 expenses are quick', () => {
+  const was = Store.state, over = (groups, expenses) => { Store.state.groups = groups; Store.state.expenses = expenses; }, keep = [was.groups, was.expenses];
+  const G = (id, createdAt, x = {}) => ({ id, name: id, members: [], createdAt, ...x }), E = (gid, updatedAt, deleted) => ({ gid, updatedAt, deleted });
+  over({ a: G('a', 1), b: G('b', 2), c: G('c', 3), d: G('d', 99, { archived: true }), e: G('e', 98, { deleted: true }) }, { 1: E('a', 50), 2: E('b', 60, true), 3: E('d', 70), 4: E('gone', 80) });
+  assert.equal(Store.groupList().map((g) => g.id).join(), 'a,c,b');
+  over(Object.fromEntries(Array.from({ length: 40 }, (_, i) => ['g' + i, G('g' + i, i)])), Object.fromEntries(Array.from({ length: 5000 }, (_, i) => [i, E('g' + (i * 7) % 40, 1e6 + i)])));
+  const at = performance.now(); Store.groupList(); assert.ok(performance.now() - at < 60, 'slow');
+  over(...keep);
+});
 t('restore: a backup never brings another phone\'s push subscription', () => {
   Store.state.settings.push = 'https://fcm.googleapis.com/fcm/send/THIS-PHONE';
   Store.replaceState({ v: 1, people: {}, groups: {}, expenses: {}, settings: { theme: 'light', push: 'https://fcm.googleapis.com/fcm/send/OLD-PHONE', pushAt: 1 } });
@@ -630,7 +822,7 @@ t('push: a live group removed from this phone tells the server to stop pinging i
 });
 
 import { verifyGoogleToken, makeSession, readSession } from '../js/auth.js';
-import { mergeState, backupPayload } from '../js/backup.js';
+import { mergeState, backupPayload, absorb } from '../js/backup.js';
 {
   // A Google-style RS256 token signed with a throwaway key.
   const kp = await crypto.subtle.generateKey({ name: 'RSASSA-PKCS1-v1_5', modulusLength: 2048, publicExponent: new Uint8Array([1, 0, 1]), hash: 'SHA-256' }, true, ['sign', 'verify']);
@@ -647,7 +839,8 @@ import { mergeState, backupPayload } from '../js/backup.js';
   const sess = [await readSession(s, 'secret'), await readSession(s, 'other'), await readSession(s.slice(0, -2) + 'xx', 'secret'), await readSession(await makeSession('0123456789abcdef0123456789abcdef', 'secret', -1), 'secret')];
   t('google sign-in: only a valid, unexpired token for our client id is accepted; sessions cannot be forged', () => {
     assert.deepEqual(results, ['1234', 'wrong audience', 'wrong issuer', 'expired', 'unknown key', 'bad signature']);
-    assert.deepEqual(sess, ['0123456789abcdef0123456789abcdef', null, null, null]);
+    assert.deepEqual([sess[0].u, ...sess.slice(1)], ['0123456789abcdef0123456789abcdef', null, null, null]);
+    assert.ok(Math.abs(sess[0].at - Date.now()) < 5000);
   });
 }
 t('account backup: merging two phones keeps everything, newer edit wins, settings stay per phone', () => {
@@ -692,3 +885,268 @@ t('sheets export: money stays numeric and formatted, header bold, settle-up bloc
   // No settle-up rows when everyone is square.
   assert.equal(spreadsheetBody({ title: 'T', rows, cur: 'INR' }).sheets[0].data[0].rowData.length, rows.length);
 });
+
+// ---------- voice ----------
+const { joinResults, tidy, createVoice } = await import('../js/voice.js');
+const R = (...l) => l.map(([a, f = true]) => Object.assign([].concat(a).map((transcript) => ({ transcript })), { isFinal: f }));
+t('voice: growing finals collapse, separate phrases join, fillers go', () => {
+  assert.equal(joinResults(R(['petrol'], ['petrol 100'], ['petrol 100 paid by Deepak'])).text, 'petrol 100 paid by Deepak');
+  assert.equal(joinResults(R(['petrol 100'], [' paid by Deepak'], [' split eq', false])).text, 'petrol 100 paid by Deepak split eq');
+  assert.equal(joinResults(R(['petrol 10'], ['100 toll'])).text, 'petrol 10 100 toll'); // "10" is not the start of "100"
+  assert.equal(tidy('um dinner uh 1200, hmm paid by Umang'), 'dinner 1200, paid by Umang');
+});
+t('voice: an engine that dies at once is given up on, not restarted for ever', async () => {
+  let starts = 0, why;
+  class Bad { start() { starts++; queueMicrotask(() => this.onend?.()); } stop() {} abort() {} }
+  const v = createVoice({ SR: Bad, onText() {}, onState: (s, r) => { if (s === 'done') why = r; } });
+  v.start();
+  for (let i = 0; i < 200 && !why; i++) await new Promise((ok) => setTimeout(ok, 50)); // the other tests share this thread
+  assert.equal(why, 'stuck'); assert.equal(starts, 4);
+});
+t('spoken amounts: "one fifty" is 150, "two hundred fifty" stays 250', () => {
+  for (const [s, a] of [['one fifty chai', 150], ['twelve fifty dinner', 1250], ['one twenty five auto', 125], ['two hundred fifty chai', 250], ['twenty five chai', 25], ['one thousand fifty chai', 1050]]) assert.equal(P(s).amount, a * 100, s);
+});
+
+// ---------- removing people in a live group ----------
+t('two admins: saving trip settings on a stale phone does not bring a removed person back', () => {
+  const g = (meta) => cleanGroup({ name: 'Trip', nameAt: 1, members: ['a', 'b', 'p'], people: {}, expenses: {}, meta });
+  const afterRemove = mergeGroup(g({ removed: [], at: 1 }), g({ removed: ['p'], gone: { p: 10 }, at: 10 }));
+  const afterStale = mergeGroup(afterRemove, g({ removed: [], budget: 5000, at: 20 }));
+  assert.deepEqual(afterStale.meta.removed, ['p']); assert.equal(afterStale.meta.budget, 5000);
+  const back = mergeGroup(afterStale, g({ removed: [], gone: { p: -30 }, at: 30 }));
+  assert.deepEqual(back.meta.removed, []);
+  assert.deepEqual(mergeGroup(back, afterRemove).meta.removed, []); // a late old copy changes nothing
+});
+t('two admins: both removals survive and reach both phones', () => {
+  const st = Store.state; st.me = 'a';
+  st.people = Object.fromEntries(['a', 'p', 'q'].map((id) => [id, { id, name: id, updatedAt: 1 }]));
+  st.groups.two = { id: 'two', name: 'T', members: ['a', 'p', 'q'], createdAt: 1, live: { key: 'k', map: {}, admin: true } };
+  Store.removeMember('two', 'p');
+  const other = cleanGroup({ name: 'T', nameAt: 1, members: ['a', 'p', 'q'], people: {}, expenses: {}, meta: { removed: ['q'], gone: { q: 5 }, at: 5 } });
+  SyncM.apply('two', mergeGroup(other, cleanGroup(SyncM.payload('two'))));
+  assert.deepEqual([...st.groups.two.removed].sort(), ['p', 'q']);
+});
+
+// ---------- flights and stays ----------
+const { readTravel, comingUp, nightsOf, allDates } = await import('../js/travel.js');
+{
+  const now = new Date('2026-12-31T10:00').getTime(), D = (t) => { const d = new Date(t); return `${d.getDate()}/${d.getMonth() + 1}/${d.getFullYear()}`; };
+  t('ticket: one way, city names, PNR in a table, price without a label column', () => {
+    const r = readTravel('MakeMyTrip e-Ticket\nBooked on 20 Dec 2026\nBengaluru to Goa\nSat, 16 Jan 2027\nAkasa Air QP 1391\nBLR 14:20 hrs GOI 15:40 hrs\nTraveller PNR E-Ticket\nPriya Sharma ABC1DE 1234567890\nYou Paid ₹ 5,432', now);
+    assert.deepEqual([r.desc, r.trip.ref, r.total, D(r.booked), D(r.trip.legs[0].dep), new Date(r.trip.legs[0].dep).getHours()], ['Flight Bengaluru to Goa', 'ABC1DE', 543200, '20/12/2026', '16/1/2027', 14]);
+  });
+  t('hotel: both dates on one line, lakh commas, dotted booking number', () => {
+    const r = readTravel('Booking.com\nConfirmation number: 4821.993.210\nZostel Goa Anjuna\nCheck-in Check-out\n15 January 2027 18 January 2027\n1 room, 3 nights\nTotal price ₹ 1,24,500', now);
+    assert.deepEqual([r.desc, r.trip.ref, r.total, D(r.trip.in), D(r.trip.out), nightsOf(r.trip)], ['Zostel Goa Anjuna', '4821.993.210', 12450000, '15/1/2027', '18/1/2027', 3]);
+  });
+  t('ordinary bills are never taken for a ticket or a hotel', () => {
+    for (const b of ['SPICE GARDEN\nBill No 221 Date 12/12/2026\nPaneer Tikka 320.00\nGrand Total 336.00', 'HOTEL SARAVANA BHAVAN\nTable 4\nDosa 120.00\nTotal 120.00', 'Uber\nDelhi trip\nTotal ₹340', 'Goa Fish Market, Delhi road\nPomfret 900\nTotal 900']) assert.equal(readTravel(b, now), null, b);
+  });
+  t('a date without a year is the next one to come', () => assert.deepEqual(allDates('Fri, Jan 15 and 28 Dec', now).map((d) => D(d.t)), ['15/1/2027', '28/12/2026']));
+  t('coming up: past flights drop, a running stay remains', () => {
+    const at = (d) => new Date(d).getTime();
+    const up = comingUp([{ id: 'f', trip: { kind: 'flight', legs: [{ dep: at('2026-12-28T06:00') }, { dep: at('2027-01-02T21:00') }] } }, { id: 's', trip: { kind: 'stay', in: at('2026-12-29T12:00'), out: at('2027-01-02T12:00') } }, { id: 'x' }], now);
+    assert.deepEqual(up.map((u) => u.e.id), ['s', 'f']);
+  });
+  t('booking details survive sync and are trimmed', () => {
+    const e = cleanGroup({ expenses: { e1: { id: 'e1', amount: 1, trip: { kind: 'flight', ref: 'X'.repeat(99), evil: 1, legs: [{ from: 'DEL', to: 'GOX', no: '6E 1', dep: 5, html: '<b>' }] } }, e2: { id: 'e2', amount: 1, trip: { kind: 'other' } } } }).expenses;
+    assert.equal(e.e1.trip.ref.length, 20); assert.deepEqual(e.e1.trip.legs, [{ from: 'DEL', to: 'GOX', no: '6E 1', dep: 5, timed: false }]); assert.equal(e.e2.trip, undefined);
+  });
+}
+
+// ---------- couples and families ----------
+{
+  const W = { a: 2 }, people = [{ id: 'a', name: 'Amit' }, { id: 'b', name: 'Bela' }, { id: 'm', name: 'Me' }];
+  t('weights: a couple pays two of four parts, and the parts add up', () => {
+    const r = parseExpense('dinner 1000 split with everyone', { people, members: ['m', 'a', 'b'], me: 'm', weights: W });
+    const o = computeOwed(r.amount, r.split);
+    assert.deepEqual(o, { m: 25000, a: 50000, b: 25000 });
+    assert.deepEqual(computeOwed(100, { mode: 'equal', parts: { a: 1, b: 1 } }), { a: 50, b: 50 });
+  });
+  t('weights: a split the text spells out is not changed', () => {
+    const r = parseExpense('hotel 6000 split 70-30 between me and Amit', { people, members: ['m', 'a', 'b'], me: 'm', weights: W });
+    assert.deepEqual(computeOwed(r.amount, r.split), { m: 420000, a: 180000 });
+  });
+  t('weights: sync keeps them, bounds them, and an older phone cannot wipe them', () => {
+    const g = (meta) => cleanGroup({ name: 'T', nameAt: 1, members: ['a', 'b'], people: {}, expenses: {}, meta });
+    const mine = g({ at: 1, weights: { a: 2, b: 1, c: 500 } });
+    assert.deepEqual(mine.meta.weights, { a: 2, c: 9 });
+    assert.deepEqual(mergeGroup(mine, g({ at: 5, budget: 100 })).meta.weights, { a: 2, c: 9 });
+    assert.deepEqual(mergeGroup(mine, g({ at: 5, weights: {} })).meta.weights, {});
+  });
+}
+
+// ---------- trip fund ----------
+{
+  const { fundStatus } = await import('../js/money.js');
+  const T = new Date('2026-12-31T10:00').getTime(), pay = (from, amount, at) => ({ fund: 1, kind: 'settle', paid: { [from]: amount }, owed: { h: amount }, date: T, createdAt: at });
+  t('fund: what the holder pays or returns comes out, older and other spending does not', () => {
+    const fund = [pay('a', 500, 10), pay('h', 500, 11)];
+    const buy = (paid, createdAt, extra = {}) => ({ kind: 'expense', paid, owed: { a: 1, h: 1 }, date: T, createdAt, ...extra });
+    const f = fundStatus([...fund, buy({ h: 300 }, 20), buy({ h: 999 }, 5), buy({ a: 200 }, 21), buy({ h: 70 }, 22, { deleted: true }), { kind: 'settle', paid: { h: 50 }, owed: { a: 50 }, date: T, createdAt: 30 }]);
+    assert.deepEqual([f.holder, f.total, f.spent, f.left], ['h', 1000, 350, 650]);
+    assert.equal(fundStatus([buy({ h: 300 }, 20)]), null);
+  });
+  t('fund: the mark survives sync, and money in is never counted as spending', () => {
+    const e = cleanGroup({ expenses: { e1: { id: 'e1', amount: 5, kind: 'settle', fund: 1 }, e2: { id: 'e2', amount: 5 } } }).expenses;
+    assert.equal(e.e1.fund, 1); assert.equal(e.e2.fund, undefined);
+    assert.deepEqual(balances([pay('a', 500, 1), pay('h', 500, 2)]), { a: 500, h: -500 });
+  });
+}
+
+// ---------- Hindi script ----------
+{
+  const { fromHindi } = await import('../js/hindi.js');
+  t('hindi: names are spelled the way people write them', () => {
+    const want = { दीपक: 'deepak', राहुल: 'rahul', प्रिया: 'priya', नमित: 'namit', अमित: 'amit', स्नेहा: 'sneha', गौरव: 'gaurav', पूजा: 'pooja', निकिता: 'nikita', आदित्य: 'aditya', प्रवीण: 'praveen', पलाश: 'palash', मुंबई: 'mumbai', समोसा: 'samosa', पनीर: 'paneer', कमरा: 'kamra', पार्थ: 'parth', सिद्धार्थ: 'siddharth', रोहित: 'rohit', अंजलि: 'anjali' };
+    assert.deepEqual(Object.fromEntries(Object.keys(want).map((k) => [k, fromHindi(k)])), want);
+  });
+  t('hindi: spoken sentences fill in amount, payer and split', () => {
+    const run = (s) => { const d = P(s); return [d.amount, d.paid, d.owed, d.desc]; };
+    assert.deepEqual(run('पिज़्ज़ा 900 दीपक ने दिए'), [90000, { dee: 90000 }, { me: 22500, dee: 22500, rah: 22500, pri: 22500 }, 'Pizza']);
+    assert.deepEqual(run('डिनर ८०० मेरे और दीपक के बीच').slice(0, 3), [80000, { me: 80000 }, { me: 40000, dee: 40000 }]);
+    assert.deepEqual(run('मैंने पेट्रोल के लिए दो हज़ार पाँच सौ दिए').slice(0, 2), [250000, { me: 250000 }]);
+    assert.equal(P('साढ़े तीन हज़ार होटल').amount, 350000);
+    assert.equal(P('डेढ़ सौ रुपये चाय राहुल ने दिए').amount, 15000);
+    assert.equal(P('पचास रुपये चाय').amount, 5000);
+    assert.equal(P('टैक्सी 400 राहुल ने दिए').category, 'travel');
+    assert.deepEqual(P('दीपक को 200 दिए').owed, { dee: 20000 });
+    assert.equal(P('पार्टी 1000 अंकित ने दिए').newNames.length, 1);
+  });
+  t('hindi: number words land on the right number', () => {
+    assert.equal(fromHindi('निन्यानवे'), '99'); assert.equal(fromHindi('पचास'), '50'); assert.equal(fromHindi('पैंसठ'), '65'); assert.equal(fromHindi('उनहत्तर'), '69');
+  });
+  t('hindi: English text passes through untouched', () => assert.equal(fromHindi('Café 900 paid by Zoë'), 'Café 900 paid by Zoë'));
+}
+
+// ---------- review findings ----------
+{
+  t('hindi: a friend saved in Hindi script is still found, typed either way', () => {
+    const c = { people: [{ id: 'm', name: 'Me' }, { id: 'd', name: 'दीपक' }], members: ['m', 'd'], me: 'm' };
+    for (const s of ['चाय 200 दीपक ने दिए', 'chai 200 deepak ne diye']) { const r = parseExpense(s, c); assert.deepEqual([r.paid, r.newNames.length], [{ d: 20000 }, 0], s); }
+    assert.deepEqual(assignItems('दीपक had the pizza', [{ name: 'Pizza', amount: 1, who: ['m'] }], c)[0].who, ['d']);
+  });
+  const { readTravel } = await import('../js/travel.js');
+  const now = new Date('2026-12-31T10:00').getTime();
+  const IRCTC = 'Electronic Reservation Slip (ERS)\nIRCTC\nBooked From To\nNEW DELHI (NDLS) MADGAON (MAO)\nStart Date* 15-Jan-2027 Departure* 15:00 15-Jan-2027 Arrival* 06:20 17-Jan-2027\nPNR Train No./Name Class\n2847193056 12780/GOA EXPRESS SLEEPER CLASS (SL)\nPassenger Details\n1. NAMIT 32 M CNF/S4/12\nTicket Fare 1,480.00\nIRCTC Convenience Fee 23.60\nTotal Fare (all inclusive) 1,503.60\nBooking Date 20-Dec-2026';
+  t('ticket: a train ticket is a train, with its station names, PNR and time', () => {
+    const r = readTravel(IRCTC, now), l = r.trip.legs[0];
+    assert.deepEqual([r.desc, r.trip.by, r.trip.ref, l.from, l.to, l.no, r.total, new Date(l.dep).toString().slice(4, 21)], ['Train New Delhi to Madgaon', 'train', '2847193056', 'New Delhi', 'Madgaon', '12780', 150360, 'Jan 15 2027 15:00']);
+  });
+  t('ticket: a bus ticket is a bus, never a hotel or a flight', () => {
+    const r = readTravel('redBus ticket\nPune to Goa\nPaulo Travels Bus\nDeparture 21:30 15 Jan 2027\nArrival 08:00 16 Jan 2027\nPNR: 77AB12\nTotal Fare Rs 1,200', now);
+    assert.deepEqual([r.desc, r.trip.by, r.total, r.trip.legs[0].timed], ['Bus Pune to Goa', 'bus', 120000, true]);
+    assert.equal(readTravel('City bus depot\nDeparture 21:30\nArrival 22:00\nTotal 40', now), null);
+  });
+}
+
+// ---------- phones on an older version ----------
+{
+  const M = await import('../js/merge.js');
+  const e = (x) => ({ id: 'e1', desc: 'Flight', amount: 1000, paid: { a: 1000 }, owed: { b: 1000 }, by: 'a', editedBy: 'a', createdAt: 1, updatedAt: 5, ...x });
+  const g = (x) => M.cleanGroup({ name: 'Goa', members: ['a', 'b'], people: {}, expenses: { e1: e(x) } });
+  const trip = { kind: 'stay', ref: 'H1', in: 5, out: 9 };
+  t('old phone: the copy that knows the ticket wins a tie, in either order', () => {
+    for (const x of [{ trip }, { fund: 1 }, { trip: null }]) for (const [a, b] of [[g(x), g()], [g(), g(x)]]) { const r = M.mergeGroup(a, b).expenses.e1; assert.deepEqual([r.trip, r.fund], [x.trip, x.fund]); }
+  });
+  t('old phone: its edit is taken and the ticket stays, but a ticket taken off stays off', () => {
+    const r = M.mergeGroup(g({ trip }), M.carry(g({ trip }), g({ desc: 'New name', updatedAt: 6 }))).expenses.e1;
+    assert.deepEqual([r.desc, r.trip.ref], ['New name', 'H1']);
+    assert.equal(M.carry(g({ trip }), g({ trip: null, updatedAt: 6 })).expenses.e1.trip, null);
+    assert.equal(M.carry(null, g()).expenses.e1.trip, undefined);
+  });
+}
+
+// ---------- repeating expenses when someone leaves ----------
+{
+  const { repeatMoney } = await import('../js/repeat.js');
+  const e = (x) => ({ amount: 10001, paid: { a: 10001 }, owed: { a: 5001, b: 2500, c: 2500 }, split: { mode: 'exact', parts: { a: 5001, b: 2500, c: 2500 } }, items: null, ...x });
+  const g = { removed: ['c'], gone: { c: 100 } };
+  t('repeat: the total stays, the others keep their proportions', () => {
+    const r = repeatMoney(e(), 100, g); assert.equal(r.owed.a + r.owed.b, 10001); assert.equal(r.owed.c, undefined); assert.ok(Math.abs(r.owed.a - 2 * r.owed.b) < 3); assert.deepEqual(r.split.parts, r.owed);
+  });
+  t('repeat: a copy due before they left still charges them', () => assert.deepEqual(repeatMoney(e(), 99, g).owed, e().owed));
+  t('repeat: added back means charged again', () => assert.deepEqual(repeatMoney(e(), 500, { removed: [], gone: { c: -200 } }).owed, e().owed));
+  t('repeat: stops when the payer left or nobody shares it', () => { assert.equal(repeatMoney(e({ paid: { c: 10001 } }), 100, g), null); assert.equal(repeatMoney(e({ owed: { c: 10001 } }), 100, g), null); });
+}
+
+// ---------- the same name in more than one group ----------
+{
+  const people = [{ id: 'm', name: 'Namit' }, { id: 'r1', name: 'Rahul Verma' }, { id: 'r2', name: 'Rahul Shah' }, { id: 'd1', name: 'Dipak' }, { id: 'd2', name: 'Deepak' }];
+  const run = (s, members) => parseExpense(s, { people, members, me: 'm' });
+  t('names: the one in this group is meant, whoever was saved first', () => {
+    for (const id of ['r1', 'r2']) assert.deepEqual(run('dinner 900 paid by Rahul', ['m', id]).paid, { [id]: 90000 });
+    assert.deepEqual(run('dinner 900 with Rahul', ['m', 'r2']).split.parts, { m: 1, r2: 1 });
+    for (const id of ['r1', 'r2']) assert.deepEqual(assignItems('Rahul had the pizza', [{ name: 'Pizza', amount: 1, who: ['m'] }], { people, members: ['m', id], me: 'm' })[0].who, [id]);
+  });
+  t('names: a sound-alike in this group comes before a sound-alike elsewhere', () => assert.deepEqual([run('chai 90 paid by Deepack', ['m', 'd1']).paid, run('chai 90 paid by Deepack', ['m', 'd2']).paid], [{ d1: 9000 }, { d2: 9000 }]));
+  t('names: a full or exact name still reaches someone outside the group', () => {
+    assert.deepEqual(run('dinner 900 paid by Rahul Verma', ['m', 'r2']).paid, { r1: 90000 });
+    assert.deepEqual(run('dinner 900 paid by Deepak', ['m', 'd1']).paid, { d2: 90000 });
+  });
+}
+
+// ---------- paying someone back ----------
+{
+  const people = [{ id: 'me', name: 'Namit' }, { id: 'dee', name: 'Deepak' }, { id: 'pri', name: 'Priya' }];
+  const run = (s, owes = {}) => { const d = parseExpense(s, { people, members: ['me', 'dee', 'pri'], me: 'me', owes: (id) => !!owes[id] }); return [d.kind, d.amount, Object.keys(d.paid).join(), Object.keys(d.split.parts).join(), d.newNames.length]; };
+  const cases = {
+    'Priya paid me back 50': ['pri', 'me', 50], 'I paid Priya back 500': ['me', 'pri', 500], 'paid back Deepak 300': ['me', 'dee', 300], 'Deepak returned 200 to me': ['dee', 'me', 200], 'returned 200 to Deepak': ['me', 'dee', 200],
+    'got 500 back from Priya': ['pri', 'me', 500], '500 paid back by Priya': ['pri', 'me', 500], 'Deepak settled up 300': ['dee', 'me', 300], 'Priya cleared her dues 700': ['pri', 'me', 700], 'Deepak paid Priya back 300': ['dee', 'pri', 300],
+    'Priya ne 500 wapas kiye': ['pri', 'me', 500], 'Deepak ko 200 wapas diye': ['me', 'dee', 200], 'maine Priya ko 400 wapas kiye': ['me', 'pri', 400], 'Priya ne mujhe 500 wapas diye': ['pri', 'me', 500], 'प्रिया ने 500 वापस किए': ['pri', 'me', 500], 'I settled 400 with Priya': ['me', 'pri', 400],
+  };
+  for (const [s, [from, to, amt]] of Object.entries(cases)) t(`payback: "${s}"`, () => assert.deepEqual(run(s), ['settle', amt * 100, from, to, 0]));
+  t('payback: "settled 400 with Priya" goes the way the debt does', () => { assert.deepEqual(run('settled 400 with Priya', { pri: 1 }).slice(2, 4), ['pri', 'me']); assert.deepEqual(run('settled 400 with Priya').slice(2, 4), ['me', 'pri']); });
+  t('payback: a new name still works', () => { const r = run('Amit paid me back 50'); assert.deepEqual(r, ['settle', 5000, 'new:amit', 'me', 1]); });
+  t('payback: ordinary expenses are left alone', () => { for (const s of ['cashback 50', 'lunch 400 paid by Priya, I will pay back later', 'return ticket 900 paid by Deepak', 'dinner 900 with Priya and Deepak', 'Priya paid 500', 'back massage 800 paid by Priya']) assert.notEqual(run(s)[0], 'settle', s); assert.equal(run('lunch 400 paid by Priya, I will pay back later')[2], 'pri'); });
+}
+
+// ---------- everyday sentences ----------
+{
+  const { readFileSync } = await import('node:fs');
+  const people = [['me', 'Namit'], ['dee', 'Deepak'], ['pri', 'Priya'], ['rah', 'Rahul']].map(([id, name]) => ({ id, name })), all = people.map((p) => p.id);
+  const set = (x) => (x === 'all' ? all : x.split(',').filter(Boolean)).slice().sort().join();
+  const rows = readFileSync(new URL('./sentences.txt', import.meta.url), 'utf8').split('\n').filter((l) => l && l[0] !== '#').map((l) => l.split('|'));
+  t(`sentences: ${rows.length} everyday ones are read right`, () => {
+    const wrong = [];
+    for (const [s, amount, paid, who, added = '', desc = '*'] of rows) {
+      const d = parseExpense(s, { people, members: all, me: 'me' });
+      const got = [d.amount / 100, set(Object.keys(d.paid).join()), set(Object.keys(d.split.parts).filter((k) => d.split.parts[k]).join()), set(d.newNames.map((n) => n.id.slice(4)).join()), d.desc];
+      const want = [+amount, paid, who, added, desc].map((w, i) => (w === '*' ? got[i] : i && i < 4 ? set(w) : w));
+      if (got.join('|') !== want.join('|')) wrong.push(`${s}: ${got.join(' | ')}`);
+    }
+    assert.deepEqual(wrong, []);
+  });
+}
+
+{
+  const { plainFixes } = await import('../js/parse.js');
+  t('corrections: numbers with commas stay whole, ordinary words are left alone', () => {
+    for (const s of ['Oh Calcutta dinner 900', 'take out dinner 500', 'dinner 900 not 1 but 3 people', 'Rahul 300, Priya 400', 'lunch 600, 2 people', 'cab 1,200 paid by Rahul']) assert.equal(plainFixes(s), s);
+    assert.equal(plainFixes('villa 10,000, 12,500'), 'villa 10,000, actually 12,500');
+    assert.equal(plainFixes('villa 10,000, 12,500 not 10,000'), 'villa 10,000, actually 12,500');
+  });
+}
+
+// ---------- who had what, spoken ----------
+{
+  const { readFileSync } = await import('node:fs');
+  const { billWords } = await import('../js/parse.js');
+  const people = [['me', 'Namit'], ['dee', 'Deepak'], ['pri', 'Priya'], ['rah', 'Rahul']].map(([id, name]) => ({ id, name })), all = people.map((p) => p.id);
+  const set = (x) => (x === 'all' ? all : x.split('+')).slice().sort().join('+');
+  const rows = readFileSync(new URL('./bill-sentences.txt', import.meta.url), 'utf8').split('\n').filter((l) => l && l[0] !== '#').map((l) => l.split('|'));
+  t('bill: "thi" is not the tea', () => {
+    const r = billWords('beer Rahul ki thi', ['Tea', 'Beer'].map((name) => ({ name, amount: 100, who: [...all] })), { people, me: 'me', members: all });
+    assert.deepEqual(r.items.map((i) => i.who.length), [4, 1]);
+  });
+  t(`bill: ${rows.length} spoken lines reach the right items and people`, () => {
+    const wrong = [];
+    for (const [s, ...want] of rows) {
+      const items = ['Paneer Tikka', 'Dal Makhani', 'Garlic Naan', 'Beer'].map((name) => ({ name, amount: 10000, who: [...all] }));
+      const r = billWords(s, items, { people, me: 'me', members: all });
+      const got = [...r.items.map((i) => set(i.who.join('+'))), r.rest.toLowerCase()].join(' | ');
+      if (got !== [...want.slice(0, 4).map(set), (want[4] || '').toLowerCase()].join(' | ')) wrong.push(`${s}: ${got}`);
+    }
+    assert.deepEqual(wrong, []);
+  });
+}

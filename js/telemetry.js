@@ -1,7 +1,8 @@
 // Anonymous usage stats: a random install id, screen names with ids stripped, feature counts
 // and crash messages. Never names, amounts, notes, bill text or group keys.
+import { scrub } from './scrub.js';
 const BASE = 'https://hisaab-sync.backinstock.workers.dev';
-const VERSION = 'h-2611131748';
+const VERSION = 'h-2612310858';
 let queue = [], timer = null, enabledFn = () => true;
 
 function uid() {
@@ -48,6 +49,6 @@ export function reportError(err, route) {
   if (!enabledFn() || sent >= 5) return; // a crash loop must not flood
   sent++;
   const e = err instanceof Error ? err : new Error(String(err?.message || err));
-  const body = JSON.stringify({ uid: uid(), msg: e.message, stack: (e.stack || '').split('\n').slice(0, 8).join('\n'), route: routeOf(route), version: VERSION });
+  const body = JSON.stringify({ uid: uid(), msg: scrub(e.message), stack: scrub((e.stack || '').split('\n').slice(0, 8).join('\n')), route: routeOf(route), version: VERSION });
   fetch(BASE + '/e', { method: 'POST', body, keepalive: true }).catch(() => {});
 }

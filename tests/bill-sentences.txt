@@ -1,0 +1,102 @@
+# sentence | who has paneer | dal | naan | beer | words passed on to the expense. "all" is everyone.
+paid by Rahul|all|all|all|all|paid by Rahul
+Rahul paid|all|all|all|all|Rahul paid
+Rahul ne diye|all|all|all|all|Rahul ne diye
+actually 900|all|all|all|all|actually 900
+call it lunch|all|all|all|all|call it lunch
+yesterday|all|all|all|all|yesterday
+plus 50 tip|all|all|all|all|plus 50 tip
+remove Priya|me+dee+rah|me+dee+rah|me+dee+rah|me+dee+rah|
+Priya did not eat|me+dee+rah|me+dee+rah|me+dee+rah|me+dee+rah|
+paneer Deepak|dee|all|all|all|
+paneer Deepak beer me and Rahul|dee|all|all|me+rah|
+paneer Deepak beer me and Rahul rest everyone|dee|all|all|me+rah|
+paneer Deepak, beer me and Rahul, rest Priya|dee|pri|pri|me+rah|
+paneer Deepak beer me and Rahul rest Priya|dee|pri|pri|me+rah|
+Deepak had paneer Rahul had beer|dee|all|all|rah|
+Deepak had paneer and dal Rahul had beer|dee|dee|all|rah|
+paneer and dal Deepak beer Rahul|dee|dee|all|rah|
+Priya did not have beer|all|all|all|me+dee+rah|
+no beer for Priya|all|all|all|me+dee+rah|
+beer everyone except Priya|all|all|all|me+dee+rah|
+beer me and Rahul paid by Rahul|all|all|all|me+rah|paid by Rahul
+beer me and Rahul, paid by Rahul|all|all|all|me+rah|paid by Rahul
+Deepak paid paneer Priya|pri|all|all|all|Deepak paid
+Priya only had naan|me+dee+rah|me+dee+rah|all|me+dee+rah|
+only Priya had naan|all|all|pri|all|
+beer sirf Rahul ne piya|all|all|all|rah|
+Priya ne beer nahi piya|all|all|all|me+dee+rah|
+dal 300|all|all|all|all|
+beer Rahul naan Priya and me dal everyone|all|all|me+pri|rah|
+I had beer Priya had dal|all|pri|all|me|
+Rahul and Deepak had beer rest everyone|all|all|all|dee+rah|
+Rahul had beer and naan Priya had paneer rest me|pri|me|rah|rah|
+beer me Rahul and Deepak|all|all|all|me+rah+dee|
+Priya didn't have beer or paneer|me+dee+rah|all|all|me+dee+rah|
+beer without Priya|all|all|all|me+dee+rah|
+everyone except Priya had beer|all|all|all|me+dee+rah|
+no beer for me|all|all|all|dee+pri+rah|
+paneer Deepak no beer for Priya|dee|all|all|me+dee+rah|
+only me and Rahul had beer|all|all|all|me+rah|
+Deepak ka paneer Rahul ki beer|dee|all|all|rah|
+beer maine aur Rahul ne li baaki sab|all|all|all|me+rah|
+paid by Deepak and Priya|all|all|all|all|paid by Deepak and Priya
+beer Rahul paid by Deepak and Priya|all|all|all|rah|paid by deepak and priya
+Rahul paid beer me and Deepak rest everyone|all|all|all|me+dee|rahul paid
+only me and Priya|me+pri|me+pri|me+pri|me+pri|
+everything Rahul|rah|rah|rah|rah|
+paneer Rahul, 10% off|rah|all|all|all|10% off
+total was 1300|all|all|all|all|total was 1300
+beers Rahul panir Deepak|dee|all|all|rah|
+Priya nahi thi|me+dee+rah|me+dee+rah|me+dee+rah|me+dee+rah|
+# Hindi and Hinglish.
+paneer Rahul ka beer sirf meri|rah|all|all|me|
+paneer Rahul ne khaya aur beer maine pi|rah|all|all|me|
+beer mere aur Rahul ke liye|all|all|all|me+rah|
+Priya ne sirf dal khayi|me+dee+rah|all|me+dee+rah|me+dee+rah|
+beer Priya ko chhod ke sabne pi|all|all|all|me+dee+rah|
+naan sabka paneer Deepak aur Priya ka|dee+pri|all|all|all|
+Rahul ne beer nahi pi|all|all|all|me+dee+pri|
+mera paneer Rahul ka dal|me|rah|all|all|
+beer Deepak ki thi baaki sab barabar|all|all|all|dee|
+maine dal aur naan khaya|all|me|me|all|
+Priya aur Deepak ne paneer liya baaki sabka|dee+pri|all|all|all|
+beer sirf Rahul aur Deepak ki paise Rahul ne diye|all|all|all|rah+dee|rahul ne diye
+Priya veg hai to paneer uska|pri|all|all|all|
+दाल मेरी बियर राहुल की|all|me|all|rah|
+पनीर दीपक और प्रिया ने खाया|dee+pri|all|all|all|
+प्रिया ने बियर नहीं पी|all|all|all|me+dee+rah|
+नान सबका पनीर सिर्फ राहुल का|rah|all|all|all|
+बियर प्रिया को छोड़कर सबकी|all|all|all|me+dee+rah|
+राहुल ने सिर्फ नान खाई|me+dee+pri|me+dee+pri|all|me+dee+pri|
+दीपक ने पैसे दिए|all|all|all|all|deepak ne paise diye
+पनीर मेरा और दीपक का बाकी सबका|me+dee|all|all|all|
+बियर मेरी और राहुल की पैसे प्रिया ने दिए|all|all|all|me+rah|priya ne diye
+beer Priya ke alawa sabki|all|all|all|me+dee+rah|
+Rahul bhai ka paneer aur Priya ki dal|rah|pri|all|all|
+Deepak ne kuch nahi khaya|me+pri+rah|me+pri+rah|me+pri+rah|me+pri+rah|
+beer meri aur Deepak ki|all|all|all|me+dee|
+dal Priya ki naan Rahul ka|all|pri|rah|all|
+Deepak ne paneer aur beer li|dee|all|all|dee|
+maine beer nahi pi|all|all|all|dee+pri+rah|
+paneer Rahul ke alawa sabne khaya|me+dee+pri|all|all|all|
+Rahul ne sirf beer pi thi|me+dee+pri|me+dee+pri|me+dee+pri|all|
+dal hum sabki beer sirf Rahul ki|all|all|all|rah|
+Priya didi ka naan baaki sab mein barabar|all|all|pri|all|
+Priya ne na paneer khaya na beer pi|me+dee+rah|all|all|me+dee+rah|
+beer ke paise sirf Rahul aur main denge|all|all|all|me+rah|
+paneer mere liye tha dal Priya ke liye|me|pri|all|all|
+Deepak ke liye sirf naan|me+pri+rah|me+pri+rah|all|me+pri+rah|
+bill Deepak ne bhara beer Rahul ki|all|all|all|rah|deepak ne bhara
+maine sirf dal khayi thi|dee+pri+rah|all|dee+pri+rah|dee+pri+rah|
+मैंने बियर नहीं पी|all|all|all|dee+pri+rah|
+पनीर राहुल का दाल प्रिया की नान मेरा|rah|pri|me|all|
+बियर सिर्फ मेरी थी|all|all|all|me|
+दीपक के अलावा सबने पनीर खाया|me+pri+rah|all|all|all|
+प्रिया ने पनीर और नान लिया|pri|all|pri|all|
+बाकी सब बराबर बियर दीपक की|all|all|all|dee|
+दाल और नान सबका बियर राहुल और दीपक की|all|all|all|dee+rah|
+राहुल ने कुछ नहीं खाया|me+dee+pri|me+dee+pri|me+dee+pri|me+dee+pri|
+प्रिया के लिए सिर्फ दाल|me+dee+rah|all|me+dee+rah|me+dee+rah|
+पनीर हम दोनों का मेरा और प्रिया का|me+pri|all|all|all|
+पैसे मैंने दिए बियर राहुल की|all|all|all|rah|maine diye

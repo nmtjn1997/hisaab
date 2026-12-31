@@ -1,15 +1,22 @@
 // Receipt OCR (Tesseract.js, loaded on demand) and a plain-text bill parser.
 const TESS = 'https://cdn.jsdelivr.net/npm/tesseract.js@5.1.1/dist/tesseract.min.js';
 
+const lost = (what) => Object.assign(new Error(`Could not load the ${what}. Check your connection.`), { retry: true });
+/** Drop downloads that hang. The next try needs a new address: the browser joins a request that is still open for the same one. */
+let tries = 0;
+const fresh = (u) => (tries ? `${u}?try=${tries}` : u);
+export const forgetReaders = () => { loading = null; pdfLib = null; tries++; };
+
 let loading;
 function loadTesseract() {
   return (loading ||= new Promise((res, rej) => {
     if (window.Tesseract) return res(window.Tesseract);
     const s = document.createElement('script');
-    s.src = TESS;
+    s.src = fresh(TESS);
     s.crossOrigin = 'anonymous';
+    s.integrity = 'sha384-GJqSu7vueQ9qN0E9yLPb3Wtpd7OrgK8KmYzC8T1IysG1bcvxvIO4qtYR/D3A991F'; // changes with the version in TESS
     s.onload = () => res(window.Tesseract);
-    s.onerror = () => { loading = null; rej(new Error('Could not load the scanner. Check your connection.')); };
+    s.onerror = () => { loading = null; rej(lost('scanner')); };
     document.head.appendChild(s);
   }));
 }
@@ -53,13 +60,72 @@ export async function cleanForOcr(blob) {
 export async function ocr(blob, onProgress) {
   const T = await loadTesseract();
   const img = await cleanForOcr(blob).catch(() => blob);
-  const w = await T.createWorker('eng', 1, { logger: (m) => m.status === 'recognizing text' && onProgress?.(m.progress) });
+  // When a download fails, createWorker never settles by itself: only errorHandler hears of it.
+  const w = await new Promise((ok, no) => {
+    T.createWorker('eng', 1, { logger: (m) => m.status === 'recognizing text' && onProgress?.(m.progress), errorHandler: () => no(lost('scanner')) }).then(ok, () => no(lost('scanner')));
+  });
   try {
     // PSM 4: one column of text of varying sizes, which is what a bill is.
     await w.setParameters({ tessedit_pageseg_mode: '4', preserve_interword_spaces: '1' });
     const { data } = await w.recognize(img);
     return data.text;
   } finally { w.terminate(); }
+}
+
+// PDF reader, fetched only when a PDF is picked and checked against a fixed hash.
+const PDF = 'https://cdn.jsdelivr.net/npm/pdfjs-dist@4.10.38/legacy/build/';
+const PDF_HASH = { 'pdf.min.mjs': 'sha384-z/XbAtvhBXJoK+yvYimnFuTCF6/2wTCDSIFD09/HtIfwFtvDKOMdAe5Z3wOChkmW', 'pdf.worker.min.mjs': 'sha384-vbNBYP03jHFPlgtK4qSXtazEmGfmpTWlSsfq9OiU20MroW/Q9TbaEXiM7PpeWg+6' };
+let pdfLib;
+function loadPdf() {
+  const get = async (f) => URL.createObjectURL(new Blob([await (await fetch(fresh(PDF + f), { integrity: PDF_HASH[f], credentials: 'omit' })).text()], { type: 'text/javascript' }));
+  return (pdfLib ||= (async () => {
+    const [main, worker] = await Promise.all([get('pdf.min.mjs'), get('pdf.worker.min.mjs')]);
+    const lib = await import(main);
+    lib.GlobalWorkerOptions.workerSrc = worker;
+    return lib;
+  })().catch(() => { pdfLib = null; throw lost('PDF reader'); }));
+}
+/** Rebuild lines from positioned words: same height on the page is the same line. */
+export function pdfLines(items) {
+  const rows = [];
+  for (const it of items) {
+    if (!it.str?.trim()) continue;
+    const x = it.transform[4], y = it.transform[5];
+    const row = rows.find((r) => Math.abs(r.y - y) < 4);
+    row ? row.w.push([x, it.str]) : rows.push({ y, w: [[x, it.str]] });
+  }
+  return rows.sort((a, b) => b.y - a.y).map((r) => r.w.sort((a, b) => a[0] - b[0]).map((w) => w[1].trim()).join(' ')).join('\n');
+}
+export const isPdf = (f) => f.type === 'application/pdf' || /\.pdf$/i.test(f.name || '');
+/** First pages of a PDF as text, plus page 1 as a picture. A scanned PDF has no text: read the picture. */
+async function readPdf(file, onProgress) {
+  const lib = await loadPdf();
+  onProgress?.(0.2);
+  let doc;
+  try { doc = await lib.getDocument({ data: await file.arrayBuffer(), isEvalSupported: false }).promise; }
+  catch (e) { throw new Error(e?.name === 'PasswordException' ? 'This PDF has a password. Open it and add a screenshot instead.' : 'This PDF could not be opened. Try a screenshot of it.'); }
+  try {
+    const page = await doc.getPage(1);
+    const k = Math.min(3, 1600 / Math.max(page.view[2] - page.view[0], page.view[3] - page.view[1]));
+    const viewport = page.getViewport({ scale: k });
+    const c = document.createElement('canvas');
+    c.width = Math.round(viewport.width); c.height = Math.round(viewport.height);
+    await page.render({ canvasContext: c.getContext('2d'), viewport }).promise;
+    const image = await new Promise((r) => c.toBlob(r, 'image/jpeg', 0.8));
+    onProgress?.(0.5);
+    let text = '';
+    for (let i = 1; i <= Math.min(4, doc.numPages); i++) text += pdfLines((await (await doc.getPage(i)).getTextContent()).items) + '\n';
+    if (text.replace(/\s/g, '').length < 40) text = await ocr(image, onProgress);
+    return { text, image };
+  } finally { doc.destroy(); }
+}
+/** Any bill file to {text, image}: photo, screenshot or PDF. onImage gets the picture before reading starts. */
+export async function readFile(file, onProgress, onImage) {
+  if (isPdf(file)) return readPdf(file, onProgress);
+  let image;
+  try { image = await shrink(file); } catch { throw new Error('This picture type cannot be opened here. Try a JPG, PNG or a screenshot.'); }
+  onImage?.(image);
+  return { text: await ocr(image, onProgress), image };
 }
 
 const TOTAL_RE = /\b(grand\s*total|net\s*(amount|payable|total)|total\s*(amount|payable|due)?|amount\s*(payable|due)|to\s*pay|bill\s*amount|balance\s*due)\b/i;
@@ -90,7 +156,7 @@ export function parseReceipt(text) {
     const m = line.match(/(-?[\dOoSB][\dOoSBlI|,]*(?:[.,][\dOo]{2})?)\s*(?:\/-|rs|inr|₹)?\s*$/i);
     if (!m || !/\d/.test(m[1])) continue;
     const amt = Math.round(num(m[1]) * 100);
-    if (!isFinite(amt) || amt === 0 || Math.abs(amt) > 10000000) continue;
+    if (!isFinite(amt) || amt === 0 || Math.abs(amt) > (/[,.]/.test(m[1]) ? 1e9 : 1e7)) continue; // a bare 7-digit number is an id, not a price
     let name = line.slice(0, m.index).replace(/(₹|rs\.?|inr)\s*$/i, '').replace(/\s+\d+(\.\d+)?\s*(x|@|nos?|pcs?)?\s*\d*(\.\d+)?\s*$/i, '').replace(/^[\d.)\s-]+/, '').trim();
     if (/sub\s*-?\s*total/i.test(line)) { sub = amt; afterSub = true; continue; }
     if (TOTAL_RE.test(line)) { total = Math.max(total || 0, amt); afterSub = false; continue; }

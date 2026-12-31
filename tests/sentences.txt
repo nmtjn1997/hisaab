@@ -1,0 +1,828 @@
+# sentence | amount in rupees | who paid | who shares | new people | description if checked. "all" is the whole group, * is not checked.
+# The group: me (Namit), dee (Deepak), pri (Priya), rah (Rahul).
+Scooty rent 800 paid by Rahul|800|rah|all|
+Water bottles 60|60|me|all|
+Beach shack lunch 2400 paid by Priya split equally|2400|pri|all|
+Deepak booked the cab for 1500|1500|dee|all|
+Rahul booked hotel 12000|12000|rah|all|
+Priya ordered pizza 900|900|pri|all|
+I bought tickets for everyone 2000|2000|me|all|
+Parking 50 by me|50|me|all|
+Petrol 1000 Deepak ne dala|1000|dee|all|
+Rahul ne petrol dalwaya 1000|1000|rah|all|
+Priya ne chai pilayi 80|80|pri|all|
+Deepak ne khana khilaya 1200|1200|dee|all|
+Rahul ne hotel book kiya 5000|5000|rah|all|
+Deepak ne cab ka kiraya diya 700|700|dee|all|
+maine sabka lunch karaya 1600|1600|me|all|
+Drinks 3000 for me Rahul and Deepak|3000|me|me,rah,dee|
+Drinks 3000 only for Rahul and Deepak|3000|me|rah,dee|
+Dinner 1800 paid by Priya except Rahul|1800|pri|me,dee,pri|
+Dinner 1800 without Rahul|1800|me|me,dee,pri|
+Breakfast 600 paid by Rahul Priya did not eat|600|rah|me,dee,rah|
+Breakfast 600 Priya ne nahi khaya|600|me|me,dee,rah|
+Cab from airport to hotel 900 paid by Deepak|900|dee|all|
+Taxi to Baga beach 400|400|me|all|
+Entry tickets at fort Aguada 300 paid by Priya|300|pri|all|
+Dinner at Thalassa 5200 paid by Rahul|5200|rah|all|
+Dinner with Priya 900|900|me|me,pri|
+Lunch with Rahul and Priya 1500 paid by Rahul|1500|rah|me,rah,pri|
+Split 900 between me and Priya for cab|900|me|me,pri|
+Scuba diving 8000 paid by Deepak yesterday|8000|dee|all|
+Swiggy order 640 by Priya|640|pri|all|
+Paid 450 for groceries|450|me|all|
+Spent 700 on snacks|700|me|all|
+Gave 200 tip to driver|200|me|all|
+Tip 100 to the waiter|100|me|all|
+Rahul gave driver 500|500|rah|all|
+Deepak paid the hotel 4000|4000|dee|all|
+Priya paid shop 300|300|pri|all|
+Priya spent 500 on shopping|500|pri|all|
+Rahul covered breakfast 750|750|rah|all|
+Lunch was 1200 and Priya paid|1200|pri|all|
+Amit paid 500 for lunch|500|new:amit|*|amit
+Cab 600 paid by Neha|600|new:neha|*|neha
+Dinner 1000 with Neha and Amit|1000|me|me,new:neha,new:amit|neha,amit
+Medicine 220 for Priya paid by me|220|me|pri|
+Rahul and Priya paid 1000 for dinner|1000|rah,pri|all|
+Rahul paid 600 and Priya paid 400 for dinner|1000|rah,pri|all|
+Total bill 2300 Deepak paid|2300|dee|all|
+Hum chaaron ka khana 2000 Priya ne diya|2000|pri|all|
+Auto ke 120 maine diye|120|me|all|
+Doodh aur bread 90|90|me|all|
+Bijli bill 1800 Rahul ne bhara|1800|rah|all|
+Room rent 9000 paid by me monthly|9000|me|all|
+Jet ski 1500 each for me and Rahul|3000|me|me,rah|
+Coffee 300 Rahul paid using card|300|rah|all|
+Coffee 300 Rahul paid by card|300|rah|all|
+Dinner 900 paid by cash|900|me|all|
+Dinner 900 paid by gpay|900|me|all|
+Dinner 900 paid by credit card|900|me|all|
+Movie tickets 1200 paid online by Priya|1200|pri|all|
+Uber 350 Priya|350|*|*|
+Beer 1200 split by 3|1200|me|*|
+Casino entry 4000 paid by Rahul for Deepak|4000|rah|dee|
+Lunch 1000 Rahul 300 rest equally|1000|me|all|
+Snacks 240 paid by Deepak shared by all|240|dee|all|
+Ferry tickets 160 Deepak ne liye|160|dee|all|
+Rahul ne sabke liye ice cream li 400|400|rah|all|
+Deepak se 500 udhaar liye|500|dee|me|
+Rahul paid 1500 for scooter|1500|rah|all|
+Dinner 2200 paid by paytm|2200|me|all|
+Hotel 7000 paid by Rahul via upi|7000|rah|all|
+Hotel 7000 Rahul paid through phonepe|7000|rah|all|
+I paid 300 in cash for tea|300|me|all|
+Paid 500 cash to the taxi driver|500|me|all|
+Priya purchased wine 1800|1800|pri|all|
+Deepak arranged bikes 2400|2400|dee|all|
+Rahul filled petrol 800|800|rah|all|
+Priya got snacks 350|350|pri|all|
+Deepak brought water 40|40|dee|all|
+Rahul took a cab for 260|260|rah|all|
+Priya sponsored drinks 1500|1500|pri|all|
+Rahul treated us to ice cream 480|480|rah|rah|
+Rahul ne auto kiya 150|150|rah|all|
+Deepak ne beer mangwayi 900|900|dee|all|
+Priya ne kapde kharide 2100|2100|pri|all|
+Rahul ne toll bhara 95|95|rah|all|
+Rahul ne 600 aur Priya ne 400 diye|1000|rah,pri|all|
+Nashta 320 Deepak ne karwaya|320|dee|all|
+Pizza 800 Rahul ko chhodke sab|800|me|me,dee,pri|
+Dinner 1200 everyone except Deepak|1200|me|me,pri,rah|
+Dinner 1200 but Deepak didn't eat|1200|me|me,pri,rah|
+Dinner 1200 Deepak was not there|1200|me|me,pri,rah|
+Tickets 250 each for everyone|1000|me|all|
+Rahul and Deepak paid 500 each|1000|rah,dee|all|
+Rafting 1200 per person for me Priya and Rahul|3600|me|me,pri,rah|
+Dinner with Rahul and Deepak 1500|1500|me|me,rah,dee|
+Movie with Priya paid by Priya 700|700|pri|me,pri|
+Lunch 900 for Rahul and me|900|me|me,rah|
+Fuel 1000 Rahul will pay|1000|rah|all|
+Villa advance 10000 paid by Deepak on Monday|10000|dee|all|
+Villa balance 15000 paid by Priya|15000|pri|all|
+Wine shop 1300 paid by Rahul|1300|rah|all|
+Pool party entry 2000 split between Rahul Priya and me|2000|me|me,rah,pri|
+Dinner 1000 Priya 400 Rahul 600|1000|me|pri,rah|
+Dinner 1000 Priya 40% Rahul 60%|1000|me|pri,rah|
+Dinner 1500 paid by Karan and split with me|1500|new:karan|me,new:karan|karan
+Gift card 500 for Rahul|500|me|rah|
+Memory card 700|700|me|all|
+Paytm recharge 299|299|me|all|
+Two thousand five hundred for dinner paid by Priya|2500|pri|all|
+Deepak ka birthday cake 650|650|me|all|
+Rahul's lunch 200|200|me|*|
+Laundry 180 Priya ne karwayi|180|pri|all|
+Airport cab 1100 Deepak ne book ki|1100|dee|all|
+Hotel ka bill 6400 Rahul ne card se diya|6400|rah|all|
+Rahul hired a guide for 900|900|rah|all|
+Thali 720 paid by debit card|720|me|all|
+Paragliding 4500 Deepak paid online|4500|dee|all|
+Rahul paid for the ferry 160|160|rah|all|
+Priya picked up the tab 2750|2750|pri|all|
+Late night maggi 180 mine|180|me|*|
+Breakfast 540 on Rahul|540|*|*|
+Deepak recharged fastag 1000|1000|dee|all|
+Rahul ne momos khilaye 240|240|rah|all|
+Priya ne ticket ke paise diye 1300|1300|pri|all|
+Deepak ne room ka advance diya 3000|3000|dee|all|
+Hum teeno ka chai 60|60|me|*|
+Mere aur Priya ka lunch 640|640|me|me,pri|
+Sirf mera juice 80|80|me|me|
+Rahul aur Deepak ke liye beer 600|600|me|rah,dee|
+Sab ke liye pani 100 Priya ne liya|100|pri|all|
+Dinner 1900 Rahul isn't included|1900|me|me,dee,pri|
+Lunch 1400 minus Priya|1400|me|me,dee,rah|
+Split 3000 villa cleaning equally|3000|me|all|
+Kayaking 500 each me and Deepak|1000|me|me,dee|
+Cruise 2000 per head|8000|me|all|
+Bar bill 3300 Rahul and me paid equally|3300|rah,me|all|
+Lunch 1000 Priya 200 remaining everyone|1000|me|all|
+Dinner 2000 paid half by Rahul and half by me|2000|rah,me|all|
+Hostel 2600 paid by Sneha for me and Sneha|2600|new:sneha|me,new:sneha|sneha
+Bus tickets 1840 paid by Rohit split with everyone|1840|new:rohit|*|rohit
+Coconut water 120 Deepak|120|*|*|
+Rahul's birthday dinner 4200 paid by Priya|4200|pri|all|
+Sunset cruise tickets 2400 booked by Deepak|2400|dee|all|
+Took an auto 90|90|me|all|
+Got groceries for 860|860|me|all|
+Ordered biryani 760|760|me|all|
+Booked homestay 8200|8200|me|all|
+Filled petrol 1200 paid by card|1200|me|all|
+Tea and samosa 140 in cash|140|me|all|
+Washing powder 75 paid by Priya in cash|75|pri|all|
+# Corrections: what was said first, then what was added.
+dinner 1200 paid by Rahul, actually 1500|1500|rah|all||Dinner
+dinner 1200, no 1500|1500|me|all||Dinner
+dinner 1200, sorry 1500|1500|me|all||Dinner
+dinner 1200, make it 1500|1500|me|all||Dinner
+dinner 1200, change amount to 1500|1500|me|all||Dinner
+dinner 1200, it was 1500|1500|me|all||Dinner
+dinner 1200, I mean 1500|1500|me|all||Dinner
+dinner 1200, not 1200 but 1500|1500|me|all||Dinner
+dinner 1200, 1500 not 1200|1500|me|all||Dinner
+dinner 1200, nahi 1500|1500|me|all||Dinner
+dinner 1200 paid by Rahul, no Deepak paid|1200|dee|all||Dinner
+dinner 1200 paid by Rahul, actually Deepak paid|1200|dee|all||Dinner
+dinner 1200 paid by Rahul, actually paid by Deepak|1200|dee|all||Dinner
+dinner 1200 paid by Rahul, paid by Deepak instead|1200|dee|all||Dinner
+dinner 1200 paid by Rahul, not Rahul, Deepak paid|1200|dee|all||Dinner
+dinner 1200 paid by Rahul, change payer to Deepak|1200|dee|all||Dinner
+dinner 1200 paid by Rahul, sorry I paid|1200|me|all||Dinner
+dinner 1200 paid by Rahul, nahi Deepak ne diye|1200|dee|all||Dinner
+dinner 1200 paid by Rahul, Rahul ne nahi Deepak ne diye|1200|dee|all||Dinner
+dinner 1200, remove Priya|1200|me|me,dee,rah||Dinner
+dinner 1200, Priya nahi|1200|me|me,dee,rah||Dinner
+dinner 1200, Priya ko hatao|1200|me|me,dee,rah||Dinner
+dinner 1200, take Priya out|1200|me|me,dee,rah||Dinner
+dinner 1200, leave out Priya|1200|me|me,dee,rah||Dinner
+dinner 1200, Priya was not there|1200|me|me,dee,rah||Dinner
+dinner 1200, remove Priya and Rahul|1200|me|me,dee||Dinner
+dinner 1200, remove me|1200|me|dee,pri,rah||Dinner
+dinner 1200 with Priya, add Rahul|1200|me|me,pri,rah||Dinner
+dinner 1200 with Priya, Rahul also|1200|me|me,pri,rah||Dinner
+dinner 1200 with Priya, Rahul bhi|1200|me|me,pri,rah||Dinner
+dinner 1200 with Priya, add Amit|1200|me|me,pri,new:amit|amit|Dinner
+dinner 1200, remove Priya, add Priya|1200|me|all||Dinner
+dinner 1200, call it lunch|1200|me|all||Lunch
+dinner 1200, change dinner to lunch|1200|me|all||Lunch
+dinner 1200, actually it was lunch|1200|me|all||Lunch
+dinner 1200, not dinner, lunch|1200|me|all||Lunch
+dinner 1200, only me and Priya|1200|me|me,pri||Dinner
+dinner 1200, split with everyone|1200|me|all||Dinner
+dinner 1200 with Priya, everyone|1200|me|all||Dinner
+dinner 1200, Priya had 300|1200|me|all||Dinner
+dinner 1200 paid by Rahul, remove Priya, actually 1500|1500|rah|me,dee,rah||Dinner
+dinner 1200 paid by Rahul, actually 1500, Deepak paid|1500|dee|all||Dinner
+cab 800 paid by me, no it was Rahul who paid|800|rah|all||Cab
+cab 800, actually Rahul gave|800|rah|all||Cab
+cab 800 paid by Priya, wait Rahul paid|800|rah|all||Cab
+cab 800 paid by Priya, sorry paid by Rahul|800|rah|all||Cab
+cab 800 paid by Priya, Priya nahi Rahul ne diye|800|rah|all||Cab
+cab 800 paid by Priya, oh no Deepak paid it|800|dee|all||Cab
+cab 800, correction 850|850|me|all||Cab
+cab 800, sorry it's 850|850|me|all||Cab
+cab 800, amount is 850|850|me|all||Cab
+cab 800, update amount 850|850|me|all||Cab
+cab 800, 850 actually|850|me|all||Cab
+cab 800, 800 nahi 850|850|me|all||Cab
+cab 800, make that 850|850|me|all||Cab
+cab 800, without Deepak|800|me|me,pri,rah||Cab
+cab 800, exclude Deepak and Priya|800|me|me,rah||Cab
+cab 800, Deepak ko nikalo|800|me|me,pri,rah||Cab
+cab 800, Deepak wasn't there|800|me|me,pri,rah||Cab
+cab 800, don't include Deepak|800|me|me,pri,rah||Cab
+cab 800, drop Deepak|800|me|me,pri,rah||Cab
+cab 800, take me out|800|me|dee,pri,rah||Cab
+cab 800 with Rahul, include Priya|800|me|me,rah,pri||Cab
+cab 800 with Rahul, Priya was also there|800|me|me,rah,pri||Cab
+cab 800 with Rahul, plus Deepak and Priya|800|me|all||Cab
+cab 800, sirf main aur Rahul|800|me|me,rah||Cab
+cab 800, just me and Rahul|800|me|me,rah||Cab
+cab 800, only Rahul|800|me|rah||Cab
+cab 800, rename it to taxi|800|me|all||Taxi
+cab 800, it was for petrol|800|me|all||Petrol
+cab 800, no it was petrol|800|me|all||Petrol
+cab 800, Rahul had 500|800|me|all||Cab
+cab 800 paid by Rahul, actually 900, remove Deepak|900|rah|me,pri,rah||Cab
+cab 800 paid by Rahul and Priya, remove Deepak|800|rah,pri|me,pri,rah||Cab
+cab 800, yesterday|800|me|all||Cab
+cab 800, Rahul paid 500 and I paid 300|800|me,rah|all||Cab
+lunch 600 paid by Priya, arre Rahul ne diya|600|rah|all||Lunch
+lunch 600 paid by Priya, I think Rahul paid|600|rah|all||Lunch
+lunch 600 paid by Rahul, my mistake I paid|600|me|all||Lunch
+lunch 600 paid by Rahul, payer was Priya|600|pri|all||Lunch
+lunch 600 paid by Rahul, not by Rahul by Priya|600|pri|all||Lunch
+lunch 600, no no 650|650|me|all||Lunch
+lunch 600, it should be 650|650|me|all||Lunch
+lunch 600, 650 tha|650|me|all||Lunch
+lunch 600, change to 650|650|me|all||Lunch
+lunch 600, make it six fifty|650|me|all||Lunch
+lunch 600, delete Rahul|600|me|me,dee,pri||Lunch
+lunch 600, Rahul did not come|600|me|me,dee,pri||Lunch
+lunch 600, Rahul nahi tha|600|me|me,dee,pri||Lunch
+lunch 600, Rahul and Priya were not there|600|me|me,dee||Lunch
+lunch 600, everyone except Rahul|600|me|me,dee,pri||Lunch
+lunch 600 with Rahul, Priya too|600|me|me,rah,pri||Lunch
+lunch 600 with Rahul, and Priya|600|me|me,rah,pri||Lunch
+lunch 600 with Rahul, Priya joined|600|me|me,rah,pri||Lunch
+lunch 600, name it breakfast|600|me|all||Breakfast
+lunch 600, it's breakfast|600|me|all||Breakfast
+lunch 600, change lunch to breakfast|600|me|all||Breakfast
+lunch 600, split only between me and Rahul|600|me|me,rah||Lunch
+lunch 600, Rahul 400 rest Priya|600|me|rah,pri||Lunch
+lunch 600, for Rahul only|600|me|rah||Lunch
+hotel 5000 paid by Deepak, 5500|5500|dee|all||Hotel
+hotel 5000 paid by Deepak, Priya|5000|*|*||Hotel
+hotel 5000 paid by Deepak, sorry Priya paid|5000|pri|all||Hotel
+hotel 5000 paid by Deepak, it was paid by me|5000|me|all||Hotel
+hotel 5000 paid by Deepak, main ne diya|5000|me|all||Hotel
+hotel 5000, the amount was 5200|5200|me|all||Hotel
+hotel 5000, no wait 5200|5200|me|all||Hotel
+hotel 5000, Deepak didn't stay|5000|me|me,pri,rah||Hotel
+hotel 5000, remove Deepak and add Amit|5000|me|me,pri,rah,new:amit|amit|Hotel
+hotel 5000, Deepak ko mat jodo|5000|me|me,pri,rah||Hotel
+hotel 5000, not Deepak|5000|me|me,pri,rah||Hotel
+hotel 5000, split among me Rahul and Priya|5000|me|me,rah,pri||Hotel
+hotel 5000, sirf Rahul aur Priya|5000|me|rah,pri||Hotel
+hotel 5000 with Priya, Rahul came too|5000|me|me,pri,rah||Hotel
+hotel 5000, call it villa|5000|me|all||Villa
+hotel 5000, paid by Rahul, split equally|5000|rah|all||Hotel
+hotel 5000, Deepak had 2000|5000|me|all||Hotel
+hotel 5000 paid by Deepak, actually 5200 paid by Rahul|5200|rah|all||Hotel
+hotel 5000, actually 5200, remove Rahul, call it villa|5200|me|me,dee,pri||Villa
+hotel 5000, paid by Deepak 3000 and Rahul 2000|5000|dee,rah|all||Hotel
+# On top of the bill or off it.
+lunch 600, plus 50 tip|650|me|all||Lunch
+lunch 600 plus 50 tip|650|me|all||Lunch
+lunch 600 and 50 tip|650|me|all||Lunch
+lunch 600 + 50 tip|650|me|all||Lunch
+lunch 600 with 50 tip|650|me|all||Lunch
+lunch 600, tip 50|650|me|all||Lunch
+lunch 600, add 50 tip|650|me|all||Lunch
+lunch 600, add 50 more|650|me|all||Lunch
+lunch 600, 10% tip|660|me|all||Lunch
+lunch 600 plus 5% gst|630|me|all||Lunch
+lunch 600 paid by Rahul plus 50 tip|650|rah|all||Lunch
+lunch 600 with Priya plus 50 tip|650|me|me,pri||Lunch
+lunch 600, minus 100 discount|500|me|all||Lunch
+lunch 600, 100 off|500|me|all||Lunch
+lunch 600, 10% off|540|me|all||Lunch
+lunch 600 aur 50 tip|650|me|all||Lunch
+lunch 600 including 50 tip|600|me|all||Lunch
+tip 100 to the waiter|100|me|all||*
+tip 100|100|me|all||*
+lunch 600, plus Priya|600|me|*||Lunch
+hotel 5000 paid by Rahul plus 18% gst|5900|rah|all||Hotel
+hotel 5000 plus taxes 900|5900|me|all||Hotel
+pizza 800, delivery charge 40|840|me|all||Pizza
+pizza 800 and delivery 40 paid by Priya|840|pri|all||Pizza
+dinner 2000 with 10% service charge|2200|me|all||Dinner
+dinner 2000 plus 100 tip paid by Deepak|2100|dee|all||Dinner
+dinner 2000, 200 discount|1800|me|all||Dinner
+dinner 2000, discount of 200|1800|me|all||Dinner
+dinner 2000, 200 kam|1800|me|all||Dinner
+dinner 2000, 15% discount paid by Rahul|1700|rah|all||Dinner
+dinner 2000, plus 200|2200|me|all||Dinner
+dinner 2000, minus 200|1800|me|all||Dinner
+dinner 2000, tip included|2000|me|all||*
+dinner 2000 incl 5% gst|2000|me|all||Dinner
+dinner 2000, actually 2500, plus 100 tip|2600|me|all||Dinner
+dinner 2000, plus 100 tip, actually 2500|2500|me|all||Dinner
+dinner 2000 for 4 people plus 100 tip|2100|me|*||Dinner
+dinner 2000, Priya had 500, plus 100 tip|2100|me|all||Dinner
+cab 300, waiting charge 50|350|me|all||*
+100 tip on dinner 2000|2100|me|all||Dinner
+pizza 600 extra cheese|600|me|all||*
+Rahul paid 600 and Priya paid 400 for dinner|1000|rah,pri|all||Dinner
+dinner 2000 split 60-40 with Priya|2000|me|me,pri||Dinner
+delivery 60|60|me|all||*
+service charge 200 paid by Priya|200|pri|all||*
+# Hinglish and Hindi script.
+maine 500 ka petrol dalwaya|500|me|all||Petrol
+Rahul ne 1200 ka khana khilaya|1200|rah|all||*
+Priya ne sabke liye 300 ki chai mangwayi|300|pri|all||Chai
+hotel ka 5000 Deepak ne diya|5000|dee|all||Hotel
+auto ke 150 rupaye Rahul ne diye the|150|rah|all||Auto
+khana 800 ka tha Priya ne pay kiya|800|pri|all||*
+800 ka khana mere aur Priya ke beech|800|me|me,pri||*
+mere aur Rahul ke liye 400 ki beer|400|me|me,rah||Beer
+Deepak aur Rahul ka khana 600 maine diya|600|me|dee,rah||*
+sirf Priya ke liye dawai 250|250|me|pri||*
+Rahul ko chhodkar sabka dinner 1500|1500|me|me,dee,pri||Dinner
+dinner 1500 Rahul ko chhod ke|1500|me|me,dee,pri||Dinner
+dinner 1500 Rahul ke bina|1500|me|me,dee,pri||Dinner
+dinner 1500 Rahul ke alawa sab|1500|me|me,dee,pri||Dinner
+teen hazaar ka hotel Rahul ne diya|3000|rah|all||Hotel
+dhai sau ki chai|250|me|all||Chai
+dedh hazaar ka dinner Priya ne diya|1500|pri|all||Dinner
+paanch sau rupaye cab ke maine diye|500|me|all||Cab
+sadhe teen sau ka nashta|350|me|all||*
+kal ka dinner 900 Deepak ne diya|900|dee|all||Dinner
+aaj subah nashta 240 maine karaya|240|me|all||*
+Rahul ne aadha diya aur aadha maine dinner 1000|1000|rah,me|all||Dinner
+petrol 1000 Rahul ne 600 diye maine 400|1000|rah,me|all||Petrol
+hum teeno ka cab 300 me Priya Rahul|300|me|me,pri,rah||Cab
+dinner 1200 sab mein baant do|1200|me|all||Dinner
+dinner 1200 barabar baant do|1200|me|all||Dinner
+chai 60 sabka|60|me|all||Chai
+राहुल ने 1200 का खाना खिलाया|1200|rah|all||*
+मैंने 500 का पेट्रोल डलवाया|500|me|all||*
+खाना 800 प्रिया ने दिया|800|pri|all||*
+होटल का पांच हजार दीपक ने दिया|5000|dee|all||*
+ढाई सौ की चाय|250|me|all||*
+राहुल को छोड़कर सबका डिनर 1500|1500|me|me,dee,pri||*
+मेरे और प्रिया के बीच 800 का खाना|800|me|me,pri||*
+ऑटो के डेढ़ सौ रुपये राहुल ने दिए|150|rah|all||*
+सिर्फ प्रिया के लिए दवाई 250|250|me|pri||*
+डिनर 1200 सब में बराबर बांट दो|1200|me|all||*
+maine sabko 900 ki pizza khilayi|900|me|all||Pizza
+Rahul ne taxi ka 350 bhara|350|rah|all||Taxi
+Deepak ne scooty kiraye pe li 700|700|dee|all||*
+maine Priya ke liye 200 ka juice liya|200|me|pri||Juice
+Rahul ne mere liye 120 ki coffee li|120|rah|me||Coffee
+dinner ke 1800 Rahul aur Deepak ne diye|1800|rah,dee|all||Dinner
+beach pe nariyal pani 160 maine diye|160|me|all||*
+Rahul ne 2000 diye hotel ke liye|2000|rah|all||Hotel
+hotel ke liye 2000 diye maine|2000|me|all||Hotel
+sabzi 180 Priya layi|180|pri|all||Sabzi
+doodh 60 maine kharida|60|me|all||*
+bijli ka bill 1400 maine bhara|1400|me|all||*
+Deepak ke bina lunch 900 paid by Rahul|900|rah|me,pri,rah||Lunch
+lunch 900 Deepak aur Priya ko chhodke|900|me|me,rah||Lunch
+lunch 900 Deepak nahi tha|900|me|me,pri,rah||Lunch
+lunch 900 sirf main aur Priya|900|me|me,pri||Lunch
+cab 480 aadha aadha main aur Rahul|480|me|me,rah||Cab
+dhai hazaar ka villa Deepak ne book kiya|2500|dee|all||Villa
+saade chaar sau ka petrol Rahul ne dala|450|rah|all||Petrol
+ek hazaar do sau ka dinner|1200|me|all||Dinner
+kal raat ka dinner 1700 Rahul ne diya|1700|rah|all||Dinner
+parso ka lunch 600 maine diya|600|me|all||Lunch
+Rahul ki beer 300 maine li|300|me|rah||Beer
+दीपक ने सबको 900 का पिज्जा खिलाया|900|dee|all||*
+लंच 900 दीपक के बिना|900|me|me,pri,rah||*
+मैंने प्रिया के लिए 200 का जूस लिया|200|me|pri||*
+होटल के लिए 2000 राहुल ने दिए|2000|rah|all||*
+कैब 480 आधा आधा मैं और राहुल|480|me|me,rah||*
+साढ़े चार सौ का पेट्रोल राहुल ने डाला|450|rah|all||*
+राहुल और दीपक ने डिनर के 1800 दिए|1800|rah,dee|all||*
+बिजली का बिल 1400 मैंने भरा|1400|me|all||*
+Priya aur Rahul ne milke 1600 ka dinner karaya|1600|pri,rah|all||Dinner
+maine aur Deepak ne 1000 diye cab ke|1000|me,dee|all||Cab
+Rahul ne 700 diye aur maine 300 lunch ka|1000|rah,me|all||Lunch
+ice cream 240 Deepak ne sabko khilayi|240|dee|all||*
+maine Rahul aur Priya ko lunch karaya 800|800|me|rah,pri||Lunch
+gaadi ka petrol 2000 Rahul|2000|*|*||*
+dinner 1300 Priya chhod ke sab|1300|me|me,dee,rah||Dinner
+dinner 1300 mujhe chhod ke|1300|me|dee,pri,rah||Dinner
+dinner 1300 mere bina Rahul ne diya|1300|rah|dee,pri,rah||Dinner
+teen sau pachaas ka nashta Priya ne diya|350|pri|all||*
+sava do sau ki chai|225|me|all||Chai
+do sau rupaye ka auto|200|me|all||Auto
+humne 900 ka dinner kiya|900|*|all||Dinner
+maine groceries 1100 ki li|1100|me|all||Groceries
+Rahul ke 500 maine diye dinner me|500|me|*||Dinner
+Deepak se 400 liye|400|dee|me||*
+shaam ki chai 80 Priya ne pilayi|80|pri|all||Chai
+hotel booking 4000 maine kari|4000|me|all||*
+toll 180 Rahul ne kaat diya|180|rah|all||*
+driver ko 300 maine diye|300|me|all||*
+मुझे छोड़कर डिनर 1300|1300|me|dee,pri,rah||*
+मैंने और दीपक ने कैब के 1000 दिए|1000|me,dee|all||*
+सवा दो सौ की चाय|225|me|all||*
+ड्राइवर को 300 मैंने दिए|300|me|all||*
+प्रिया ने शाम की चाय 80 पिलाई|80|pri|all||*
+pachaas ki chai|50|me|all||Chai
+paanch sau pachees ka khana Rahul ne diya|525|rah|all||*
+do hazaar chaar sau assi ka hotel|2480|me|all||Hotel
+lunch 700 mujhe aur Priya ko chhodke|700|me|dee,rah||Lunch
+waiter ko 100 tip di maine|100|me|all||*
+guard ko 50 diye Rahul ne|50|rah|all||*
+Priya se 1000 udhaar liye|1000|pri|me||*
+chai do sau ki aur Rahul ne di|200|rah|all||Chai
+Rahul aur Priya ne 900 ki shopping ki|900|rah,pri|all||Shopping
+maine aur Priya ne lunch kiya 640 ka|640|*|*||Lunch
+chaar logo ka dinner 2000 Deepak ne diya|2000|dee|*||Dinner
+Rahul ke saath cab 300 maine diye|300|me|me,rah||Cab
+Priya ke saath movie 600|600|me|me,pri||Movie
+breakfast 450 Priya ke saath Rahul ne diya|450|rah|me,pri,rah||Breakfast
+dinner 1200 Rahul ne diya nahi Priya ne diya|1200|pri|all||Dinner
+पचास की चाय|50|me|all||*
+प्रिया के साथ मूवी 600|600|me|me,pri||*
+मेरे बिना डिनर 900 राहुल ने दिया|900|rah|dee,pri,rah||*
+राहुल और प्रिया ने 900 की शॉपिंग की|900|rah,pri|all||*
+# Told out loud on a trip.
+um so we had dinner and it was 1800 and Rahul paid|1800|rah|all||Dinner
+okay add a cab for 350 that I paid|350|me|all||Cab
+the hotel was twelve thousand five hundred Deepak paid it|12500|dee|all||Hotel
+Priya and I had coffee for 240 I paid|240|me|me,pri||Coffee
+I took a cab with Rahul 180|180|me|me,rah||Cab
+Rahul covered dinner for all of us 2400|2400|rah|all||Dinner
+put 600 for petrol on Deepak|600|me|dee||Petrol
+we rented scooters for 800 Priya paid|800|pri|all||*
+one thousand two fifty for lunch|1250|me|all||Lunch
+two and a half thousand for the villa|2500|me|all||Villa
+one point five k for drinks paid by Rahul|1500|rah|all||Drinks
+lunch was 900 Deepak did not eat|900|me|me,pri,rah||Lunch
+beers 1200 Priya doesn't drink|1200|me|dee,me,rah||*
+dinner 1600 everyone but Rahul|1600|me|dee,me,pri||Dinner
+Deepak paid 3000 for parasailing for me and Priya|3000|dee|me,pri||Parasailing
+movie tickets 900 for three of us me Rahul and Priya|900|me|me,pri,rah||*
+groceries 760 half for me half for Deepak|760|me|dee,me||Groceries
+entry fee 50 per person|200|me|all||*
+boat ride 400 per head paid by Rahul|1600|rah|all||*
+I paid the 2000 advance for the hotel|2000|me|all||*
+breakfast at the shack 480 Rahul paid cash|480|rah|all||*
+Rahul gave 500 for the cab|500|rah|all||Cab
+I owe Priya 300 for lunch|300|pri|me||Lunch
+Priya owes me 450 for the cab|450|me|pri||Cab
+dinner cost us 2200 split it between me Priya and Rahul|2200|me|me,pri,rah||Dinner
+last night dinner 1900 Deepak paid|1900|dee|all||Dinner
+parking 40 rupees|40|me|all||Parking
+toll was 95 and Rahul paid|95|rah|all||Toll
+airport taxi 1450 paid by me for me and Deepak|1450|me|dee,me||*
+so we took a ferry and Rahul paid 240|240|rah|all||Ferry
+Deepak and I shared a pizza 640 Deepak paid|640|dee|dee,me||Pizza
+uh lunch was like 750 paid by me|750|me|all||Lunch
+three and a half thousand for the boat Rahul paid|3500|rah|all||Boat
+two point two k for groceries|2200|me|all||Groceries
+four hundred fifty for juice Priya paid|450|pri|all||Juice
+the villa cost us 18000 Deepak paid|18000|dee|all||Villa
+drinks 2100 I don't drink|2100|me|dee,pri,rah||Drinks
+steaks 1500 Priya does not eat meat|1500|me|dee,me,rah||*
+massage 2000 for two of us Priya and Rahul|2000|me|pri,rah||Massage
+last night cab 260 Rahul paid|260|rah|all||Cab
+we ordered biryani 980 and Deepak paid for it|980|dee|all||Biryani
+me and Rahul took an auto 90 Rahul paid|90|rah|me,rah||Auto
+ten thousand five hundred for scuba paid by Priya|10500|pri|all||Scuba
+Rahul and Deepak shared a room 3000 I paid|3000|me|dee,rah||Room
+okay so dinner fifteen hundred on me|1500|me|me||Dinner
+my treat dinner 1500|1500|me|me||Dinner
+Priya paid 700 for lunch but only for me and her|700|pri|me,pri||Lunch
+we split a cab me and Deepak 220 I paid|220|me|dee,me||Cab
+hotel is 9000 for 3 nights Rahul paid|9000|rah|all||Hotel
+umm Rahul paid for the taxi like 420|420|rah|all||Taxi
+Priya and I shared a massage 1800 she paid|1800|pri|me,pri||Massage
+one and a half thousand for the boat|1500|me|all||Boat
+we got ice cream 360 Deepak paid|360|dee|all||*
+last night drinks were 2700 paid by me|2700|me|all||Drinks
+hostel for 2 nights 2400 Priya paid|2400|pri|all||Hostel
+me and Priya took the ferry 80 I paid|80|me|me,pri||Ferry
+sandwiches 420 Deepak didn't want any|420|me|me,pri,rah||*
+breakfast three eighty Rahul paid|380|rah|all||Breakfast
+so dinner came to 2650 and I paid|2650|me|all||Dinner
+the bill was 1340 at the cafe Priya paid|1340|pri|all||*
+Deepak got the beers 600|600|dee|all||*
+paid 200 to the guide|200|me|all||*
+sunscreen 450 just for me and Priya|450|me|me,pri||Sunscreen
+Rahul and me had lunch 560 Rahul paid|560|rah|me,rah||Lunch
+# Someone new pays, and "only for" or "not for" after the payer.
+dinner 1200 paid by Amit|1200|new:amit|me,dee,pri,rah,new:amit|amit|Dinner
+dinner 1200 paid by Amit for everyone|1200|new:amit|me,dee,pri,rah,new:amit|amit|Dinner
+Amit paid 1200 for us|1200|new:amit|me,dee,pri,rah,new:amit|amit
+dinner 1200 paid by Amit split 5 ways|1200|new:amit|me,dee,pri,rah,new:amit|amit|Dinner
+dinner 1200 paid by Amit split 4 ways|1200|new:amit|all|amit|Dinner
+dinner 1200 paid by Amit except Rahul|1200|new:amit|me,dee,pri,new:amit|amit|Dinner
+dinner 1200 paid by Amit only for me|1200|new:amit|me|amit|Dinner
+dinner 1200 paid by Amit but not for Amit|1200|new:amit|all|amit|Dinner
+dinner 1200 paid by Rahul only for me|1200|rah|me||Dinner
+dinner 1200 paid by Rahul only me|1200|rah|me||Dinner
+dinner 1200 paid by Rahul only for Priya|1200|rah|pri||Dinner
+dinner 1200 paid by Rahul not for Priya|1200|rah|dee,me,rah||Dinner
+dinner 1200 paid by me but not for me|1200|me|dee,pri,rah||Dinner
+# A new name before a buying verb.
+Amit booked hotel 5000|5000|new:amit|me,dee,pri,rah,new:amit|amit|Hotel
+Amit booked the hotel for 5000|5000|new:amit|me,dee,pri,rah,new:amit|amit|Hotel
+Neha ordered pizza 900|900|new:neha|me,dee,pri,rah,new:neha|neha|Pizza
+Amit got the beers 600|600|new:amit|me,dee,pri,rah,new:amit|amit|*
+Amit bought snacks 300|300|new:amit|me,dee,pri,rah,new:amit|amit|Snacks
+Amit hired a taxi 1500|1500|new:amit|me,dee,pri,rah,new:amit|amit|Taxi
+Amit covered dinner 2400|2400|new:amit|me,dee,pri,rah,new:amit|amit|Dinner
+Amit filled petrol 1000|1000|new:amit|me,dee,pri,rah,new:amit|amit|Petrol
+hotel 5000 booked by Amit|5000|new:amit|me,dee,pri,rah,new:amit|amit|Hotel
+Amit rented scooters 800|800|new:amit|me,dee,pri,rah,new:amit|amit|*
+Amit took a cab 300|300|new:amit|me,dee,pri,rah,new:amit|amit|Cab
+Hotel booked 5000|5000|me|all||Hotel
+Pizza ordered 900|900|me|all||Pizza
+Goa hotel booked 5000|5000|me|all||*
+Taj booked 9000|9000|me|all||*
+Online booked tickets 700|700|me|all||*
+Scooty rented 800|800|me|all||*
+just booked hotel 5000|5000|me|all||Hotel
+finally got the villa 9000|9000|me|all||*
+Swiggy ordered 450|450|me|all||*
+today booked bus 1200|1200|me|all||*
+already ordered food 700|700|me|all||*
+Rahul booked hotel 5000|5000|rah|all||Hotel
+Kabir purchased drinks 2100|2100|new:kabir|me,dee,pri,rah,new:kabir|kabir|Drinks
+Sana got ice cream 260|260|new:sana|me,dee,pri,rah,new:sana|sana|*
+Amit arranged the boat 3500|3500|new:amit|me,dee,pri,rah,new:amit|amit|Boat
+Amit booked hotel 5000 with me|5000|new:amit|me,new:amit|amit|Hotel
+Amit booked hotel 5000 only for Priya|5000|new:amit|pri|amit|Hotel
+Villa booked for 12000|12000|me|all||*
+Tickets booked by Neha 1800|1800|new:neha|me,dee,pri,rah,new:neha|neha|Tickets
+we booked a villa 9000|9000|*|all||Villa
+I booked hotel 5000|5000|me|all||Hotel
+Breakfast ordered online 380|380|me|all||*
+Airport cab booked 1400|1400|me|all||*
+Resort booked through agent 15000|15000|me|all||*
+Bike rented for two days 1000|1000|me|all||*
+Beach shack ordered fish 1200|1200|me|all||*
+Priya got chips 60|60|pri|all||Chips
+# Told in many other ways.
+breakfast at the shack came to 840 and Priya covered it|840|pri|all|
+Deepak put 2300 for the scooty rent|2300|dee|all|
+I got the drinks, 1650|1650|me|all|
+Rahul swiped his card for dinner 4200|4200|rah|all|
+fuel 900 from my side|900|me|all|
+entry tickets were 200 each|800|me|all|
+parasailing 1500 per head for me and Rahul|3000|me|me,rah|
+Priya and Deepak shared a cab for 450, Priya paid|450|pri|pri,dee|
+nobody except me and Priya had the lobster 2600|2600|me|me,pri|
+beer 1200 but Priya doesn't drink|1200|me|me,rah,dee|
+dinner 3000 Deepak skipped it|3000|me|me,rah,pri|
+hotel 8000 half paid by me half by Rahul|8000|me,rah|all|
+hotel 8000 I paid half and Rahul paid the rest|8000|me,rah|all|
+I lent Rahul 500|500|me|rah|
+Deepak owes me 700 for the ticket|700|me|dee|
+I owe Priya 350|350|pri|me|
+Rahul returned 500 to me|500|rah|me|
+gave Deepak back his 400|400|me|dee|
+lunch for four 1800|1800|me|all|
+ferry 60 rupees each paid by Rahul|240|rah|all|
+chai aur samosa 120 Deepak ne diya|120|dee|all|
+auto ka 150 maine diya|150|me|all|
+Priya ne 900 ka khana mangwaya sabke liye|900|pri|all|
+Rahul aur maine 600 ki coffee pi|600|me|me,rah|
+petrol dalwaya 1000 ka Deepak ne|1000|dee|all|
+dinner was around 2400 I think, Rahul paid|2400|rah|all|
+water bottles 80|80|me|all|
+the taxi from the airport cost us 1350 and I paid in cash|1350|me|all|
+twelve hundred for the casino entry by Deepak|1200|dee|all|
+one thousand five hundred for snorkelling paid by Priya|1500|pri|all|
+Priya's share is 500 out of 2000 for the spa|2000|me|all|
+dinner 2000 Rahul's treat|2000|rah|rah|
+Rahul treated us to ice cream 640|640|rah|rah|
+laundry 300 only mine|300|me|me|
+sunscreen 450 just for Priya|450|me|pri|
+Priya bought a hat for Deepak for 700|700|pri|dee|
+yesterday's lunch 950 was on me|950|me|me|
+3 plates momo 80 each|240|me|all|
+room service 1100 charged to Deepak's card|1100|dee|all|
+tip 200 for the driver from Rahul|200|rah|all|
+Rahul put in 1800 for the villa snacks|1800|rah|all|
+Priya put 600 on fruits|600|pri|all|
+ice 90 from Deepak's side|90|dee|all|
+lunch 2200 Priya wasn't hungry so not her|2200|me|me,rah,dee|
+karaoke 1600 Rahul didn't come|1600|me|me,pri,dee|
+boat ride 2800 Deepak missed it|2800|me|me,rah,pri|
+table for six 5400 paid by Priya|5400|pri|all|
+breakfast for two 500 me and Rahul|500|me|me,rah|
+bus 45 rupees each|180|me|all|
+museum Rs 50 each paid by Deepak|200|dee|all|
+snacks maybe 350 by Priya|350|pri|all|
+roughly 1700 for groceries, Deepak paid|1700|dee|all|
+cab was about 620 I guess Rahul paid|620|rah|all|
+drinks on Deepak 1900|1900|dee|dee|
+Priya's treat brunch 1500|1500|pri|pri|
+Deepak treated everyone to pizza 1300|1300|dee|dee|
+2 bottles of wine 900 each paid by Rahul|1800|rah|all|
+4 coffees 150 each|600|me|all|
+5 cups of tea 20 each Deepak paid|100|dee|all|
+museum guide 500 on Priya's card|500|pri|all|
+paid with Rahul's card 3200 for shoes|3200|rah|all|
+parking 100 from Priya|100|pri|all|
+got 800 from Rahul|800|rah|me|
+flowers 250 for Priya from me|250|me|pri|
+villa advance 10000 transferred by Deepak|10000|dee|all|
+Rahul settled the bar bill 3400|3400|rah|all|
+the bill was 2750 and Priya took care of it|2750|pri|all|
+Deepak handled the parking 150|150|dee|all|
+me and Deepak went for a massage 2400|2400|me|me,dee|
+only Priya and Rahul went to the club 3000 Rahul paid|3000|rah|pri,rah|
+split 1600 for bowling between Rahul and Deepak|1600|me|rah,dee|
+sabka khana 2000 Priya ne bhara|2000|pri|all|
+Deepak ke alawa sab ne khaya 1500|1500|me|me,rah,pri|
+Rahul ko chhodke dinner 1800|1800|me|me,pri,dee|
+hotel ka bill 6000 Rahul ne chukaya|6000|rah|all|
+mere paise se 700 ka petrol|700|me|all|
+do hazaar ka dinner Priya ne diya|2000|pri|all|
+saade teen sau ka auto|350|me|all|
+Rahul gave 1000 and I gave 500 for the drinks|1500|me,rah|all|
+tickets 1200 Rahul will pay me back his part|1200|me|all|
+Priya picked up the tab 2100|2100|pri|all|
+Rahul footed the bill for dinner 3600|3600|rah|all|
+Deepak got us all juice 320|320|dee|all|
+I spent 1250 at the supermarket|1250|me|all|
+lunch was 1700, Rahul left early so exclude him|1700|me|me,pri,dee|
+dinner 2600 without Priya and Deepak, Rahul paid|2600|rah|me,rah|
+Deepak and I went kayaking 1800 he paid|1800|dee|me,dee|
+bill of 940 at the cafe split between me Priya and Rahul|940|me|me,pri,rah|
+Priya used her card for the hotel 7400|7400|pri|all|
+2 rooms 3500 each by Rahul|7000|rah|all|
+three pizzas 400 each|1200|me|all|
+pancakes 380 my bad 480|480|me|all|
+souvenirs 900 Priya is not in this|900|me|me,rah,dee|
+gave the driver 300|300|me|all|
+Rahul gave the guide 700|700|rah|all|
+cylinder bharwaya 950 Rahul ne|950|rah|all|
+nashta 260 sirf mera aur Priya ka|260|me|me,pri|
+sab ka ticket 1600 maine liya|1600|me|all|
+Deepak se 500 udhaar liya|500|dee|me|
+Priya ko 300 wapas diye|300|me|pri|
+toll 85 rupaye|85|me|all|
+paani 40 ka|40|me|all|
+do so pachas ki ice cream|250|me|all|
+evening snacks two fifty|250|me|all|
+bowling eleven fifty paid by Deepak|1150|dee|all|
+the day before we had lunch for 1350, Priya paid|1350|pri|all|
+beach chairs 400 for the whole group|400|me|all|
+Priya 200 Rahul 300 for chips, I paid|500|me|pri,rah|
+I paid 1000 of the 2500 hotel bill and Deepak the rest|2500|me,dee|all|
+massage 1500 for Deepak only, Rahul paid|1500|rah|dee|
+Rahul booked us a jeep for 3300|3300|rah|all|
+spa for me and Priya 4000, she paid|4000|pri|me,pri|
+dosa and idli 310 Deepak paid|310|dee|all|
+Deepak covered lunch 1450|1450|dee|all|
+everyone except Deepak went diving, 6000, I paid|6000|me|me,rah,pri|
+3 beers 180 each for Rahul|540|me|rah|
+locker 150 paid in cash by Priya|150|pri|all|
+Priya fronted 5000 for the hotel|5000|pri|all|
+I'll take the dinner bill 2100|2100|me|all|
+airport cab 1100 split three ways me Rahul Priya|1100|me|me,rah,pri|
+half of the 900 cab is on Rahul|900|me|all|
+Rahul's coffee was 160 I paid|160|me|rah|
+dinner total 2840 including tip, Deepak paid|2840|dee|all|
+Priya and Rahul owe me 400 each for tickets|800|me|pri,rah|
+sent Priya 750 on gpay|750|me|pri|
+chole bhature 420 Rahul ki taraf se|420|rah|all|
+Deepak ne sabko juice pilaya 280|280|dee|all|
+humne 1900 ka khana khaya, Priya ne pay kiya|1900|pri|all|
+room 2 ka AC charge 500|500|me|all|
+kal ka dinner 1300 Rahul ne diya tha|1300|rah|all|
+dinner at Britto's 3450 paid by me|3450|me|all|
+Rahul paid 780 for the auto and chai|780|rah|all|
+we had fish thali for 1620, Deepak paid|1620|dee|all|
+beer and wine 2150 only for Rahul and Deepak|2150|me|rah,dee|
+Priya paid 560 for breakfast for her and me|560|pri|me,pri|
+cab to Panjim 1400 split equally|1400|me|all|
+hotel 12000 paid by Rahul and Priya equally|12000|rah,pri|all|
+villa 15000 I paid 10000 Deepak paid 5000|15000|me,dee|all|
+Dudhsagar trip 6400 jeep and tickets, Priya paid|6400|pri|all|
+sim card 299 for Deepak|299|me|dee|
+gave Rahul 1500 for the hotel|1500|me|rah|
+Priya owes Deepak 650|650|dee|pri|
+Rahul paid me 900|900|rah|me|
+cruise 1000 each everyone except Priya|3000|me|me,rah,dee|
+lunch 1340 me Rahul and Deepak|1340|me|me,rah,dee|
+medicine 230 for Priya paid by Deepak|230|dee|pri|
+dinner 2700 not for Deepak he is fasting|2700|me|me,rah,pri|
+Rahul ne sabke liye 1100 ka pizza mangaya|1100|rah|all|
+main aur Priya ne 500 ka lunch kiya|500|me|me,pri|
+taxi 800 Priya ne di|800|pri|all|
+Deepak ko 400 dene hai mujhe|400|dee|me|
+sham ki chai 90 rupaye maine diye|90|me|all|
+Priya nahi thi dinner 1500|1500|me|me,rah,dee|
+twenty five hundred for the boat paid by Rahul|2500|rah|all|
+fifteen hundred dinner Priya paid|1500|pri|all|
+three hundred fifty for ice cream|350|me|all|
+two thousand two hundred for diesel by Deepak|2200|dee|all|
+paid 640 to the plumber|640|me|all|
+ordered biryani for 980 on Swiggy|980|me|all|
+Rahul bought tickets worth 2400|2400|rah|all|
+Deepak spent 860 on snacks for everyone|860|dee|all|
+the villa costs 9000 a night, Priya paid for one night|9000|pri|all|
+kayaking 1200, Rahul 700 and me 500|1200|me|me,rah|
+bill 1890 service charge included, I paid|1890|me|all|
+shack dinner 3100, everyone but me ate, Rahul paid|3100|rah|rah,pri,dee|
+parking fine 500 my fault|500|me|me|
+500 donation at the temple from all of us|500|me|all|
+dinner for me Rahul and Priya 1800|1800|me|me,rah,pri|
+cab for Deepak and Priya 420 paid by Rahul|420|rah|dee,pri|
+petrol 1500 Rahul paid|1500|rah|all|
+Rahul paid for petrol 1500|1500|rah|all|
+lunch 960 Priya paid only for me and her|960|pri|me,pri|
+I paid 540 for Deepak's lunch|540|me|dee|
+breakfast 720 by Deepak split between Deepak and Rahul|720|dee|rah,dee|
+water sports 5200 paid by me, Priya did not do it|5200|me|me,rah,dee|
+auto to the market 110, I paid|110|me|all|
+Priya ordered dessert 380|380|pri|all|
+drinks 2400, I had 400 and the rest split|2400|me|all|
+hotel advance 3000 Deepak paid online|3000|dee|all|
+Rahul and Priya paid 1000 each for the hotel|2000|rah,pri|all|
+ice cream 4 of us 360|360|me|all|
+I gave Priya 1000 cash|1000|me|pri|
+Deepak ne auto ke 90 diye|90|dee|all|
+kal raat ka khana 1750 maine diya|1750|me|all|
+Rahul aur Priya ka cab 340 maine diya|340|me|rah,pri|
+mera aur Deepak ka nashta 180|180|me|me,dee|
+bill 2222 paid by Priya|2222|pri|all|
+scooty for two days 1400 Rahul paid|1400|rah|all|
+bus tickets for me and Deepak 640 Deepak paid|640|dee|me,dee|
+tender coconut 60 each, Deepak paid|240|dee|all|
+fish curry 890 for everyone except me|890|me|rah,pri,dee|
+I owe Deepak 220 for the cab|220|dee|me|
+snacks 150 for Rahul and 200 for Priya|350|me|rah,pri|
+villa 18000 split 3 ways between me Rahul and Deepak|18000|me|me,rah,dee|
+dinner on the beach 3300 Priya and Deepak paid half each|3300|pri,dee|all|
+airport parking 280 paid by Rahul for all|280|rah|all|
+# Hindi and Hinglish on a trip.
+taxi wale ko 650 diye maine|650|me|all|
+Rahul bhai ne nashte ke 480 de diye|480|rah|all|
+beach wali shack ka bill 3200 aaya Priya ne bhara|3200|pri|all|
+mere aur Deepak ke liye chai li 40 ki|40|me|me,dee|
+scooty ka petrol 300 Deepak ne bharwaya|300|dee|all|
+Priya ke liye sunscreen 550 maine liya|550|me|pri|
+hotel ka advance paanch hazaar Rahul ne diya|5000|rah|all|
+dhai sau ki maggi khayi sabne paise Deepak ne diye|250|dee|all|
+Rahul aur Priya ne boat ride ki 1200 maine pay kiya|1200|me|rah,pri|
+kal raat ka dinner 2750 Priya ke card se|2750|pri|all|
+sirf mera aur Rahul ka lunch 620 tha maine diya|620|me|me,rah|
+Deepak ko chhod ke sabne ice cream khayi 360|360|me|me,rah,pri|
+parking ke pachas rupaye diye|50|me|all|
+dedh hazaar ka khana hua Rahul ne payment ki|1500|rah|all|
+Priya ne apne liye chappal li 400|400|pri|pri|
+auto 180 ka hua sabka barabar|180|me|all|
+airport cab saade nau sau Deepak ne book ki|950|dee|all|
+paani ki bottle bees rupaye wali teen li total 60|60|me|all|
+Rahul ke hisse ka 700 maine de diya hotel ka|700|me|rah|
+club ki entry 4000 lagi Deepak ne di Priya nahi gayi|4000|dee|me,rah,dee|
+राहुल ने टैक्सी के 650 रुपये दिए|650|rah|all|
+मैंने नाश्ते के 480 दिए|480|me|all|
+प्रिया ने होटल का बिल भरा 5400|5400|pri|all|
+दीपक और मेरे लिए चाय 40|40|me|me,dee|
+स्कूटी का किराया आठ सौ दीपक ने दिया|800|dee|all|
+रात का खाना दो हजार चार सौ|2400|me|all|
+पेट्रोल पांच सौ का डलवाया राहुल ने|500|rah|all|
+प्रिया को छोड़कर सबने बियर पी 1200|1200|me|me,rah,dee|
+सिर्फ राहुल और दीपक के लिए सिगरेट 340|340|me|rah,dee|
+डेढ़ सौ की पार्किंग|150|me|all|
+दीपक ने सबको आइसक्रीम खिलाई 320|320|dee|all|
+नारियल पानी 200 मैंने पैसे दिए|200|me|all|
+राहुल की दवाई 275 प्रिया ने ली|275|pri|rah|
+पैरासेलिंग तीन हजार दीपक ने पेमेंट किया प्रिया ने नहीं की|3000|dee|me,rah,dee|
+ढाई हजार का सामान लिया प्रिया ने|2500|pri|all|
+हम सबका लंच 1850 राहुल के कार्ड से|1850|rah|all|
+ऑटो सत्तर रुपये|70|me|all|
+राहुल और प्रिया की मूवी टिकट 700 मैंने बुक की|700|me|rah,pri|
+टोल टैक्स के 185 दीपक ने दिए सब में बराबर|185|dee|all|
+मैंने प्रिया के लिए टोपी खरीदी 350|350|me|pri|
+bike wale bhaiya ko 1400 diye Rahul ne|1400|rah|all|
+Priya didi ne sabko momos khilaye 520|520|pri|all|
+maine aur Rahul ne beer pi 450 Deepak ne pay kiya|450|dee|me,rah|
+Deepak ne apne liye tshirt kharidi 600 ki|600|dee|dee|
+char coke li 40 wali total 160|160|me|all|
+Priya ka hissa 900 maine bhar diya|900|me|pri|
+scuba 9000 ka tha Rahul ne nahi kiya Priya ne paise diye|9000|pri|me,pri,dee|
+raat ka khana 1950 Deepak ke UPI se|1950|dee|all|
+sabzi wale ko 210 maine diye|210|me|all|
+dopahar ka lunch 1100 mera Deepak ka aur Priya ka|1100|me|me,dee,pri|
+gaadi ka kiraya teen hazaar paanch sau Rahul ne de diya|3500|rah|all|
+hum teeno ne juice piya 270 me Rahul aur Priya|270|me|me,rah,pri|
+Deepak ka phone cover 250 maine kharida|250|me|dee|
+tatoo Priya ne banwaya 2000 khud ke liye|2000|pri|pri|
+2200 ka dinner hua Rahul bhai ne diya|2200|rah|all|
+mandir me prasad 101|101|me|all|
+toll 95 aur woh bhi maine diya|95|me|all|
+Rahul ne Priya ke liye ear rings liye 380|380|rah|pri|
+sabne milke pizza khaya 1440 Priya ne pay kar diya|1440|pri|all|
+Deepak ke alawa sab gaye museum 300 maine diye|300|me|me,rah,pri|
+टैक्सी वाले को 900 राहुल ने दिए|900|rah|all|
+दीपक भाई ने समोसे खिलाए 160|160|dee|all|
+प्रिया ने अपने लिए चप्पल ली 450|450|pri|pri|
+राहुल के हिस्से के 800 मैंने दिए|800|me|rah|
+क्लब की एंट्री 3600 दीपक ने दी राहुल नहीं गया|3600|dee|me,pri,dee|
+होटल 7000 प्रिया के फोन से पेमेंट|7000|pri|all|
+मेरा और प्रिया का नाश्ता 260|260|me|me,pri|
+राहुल और दीपक ने बियर पी 700 मैंने पैसे दिए|700|me|rah,dee|
+सुबह की चाय साठ रुपये|60|me|all|
+साढ़े तीन सौ का जूस राहुल ने पिलाया|350|rah|all|
+प्रिया के अलावा सबका टिकट 900|900|me|me,rah,dee|
+बोट वाले को बारह सौ दिए|1200|me|all|
+गोवा की कैब 1800 दीपक ने बुक की थी|1800|dee|all|
+कपड़े धोने के 240 राहुल और मेरे|240|me|me,rah|
+दीपक का रिचार्ज 299 मैंने किया|299|me|dee|
+डिनर का बिल तीन हजार दो सौ पचास आया|3250|me|all|
+पार्किंग 40 राहुल ने दी|40|rah|all|
+मैंने सबको कॉफी पिलाई 480|480|me|all|
+सिगरेट सिर्फ मेरे लिए 170|170|me|me|
+Rahul ne nahi diya, Priya ne 300 diye chai|300|pri|all|

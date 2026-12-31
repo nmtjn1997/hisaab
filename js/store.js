@@ -1,6 +1,7 @@
 // Local-first state: one JSON blob in localStorage, receipts as blobs in IndexedDB.
 import { balances, sumVals } from './money.js';
 import { diffEntry } from './history.js';
+import { absorb } from './backup.js';
 
 const KEY = 'hisaab:v1';
 const listeners = new Set();
@@ -12,9 +13,11 @@ export const uid = () => {
 
 const empty = () => ({ v: 1, me: null, people: {}, groups: {}, expenses: {}, comments: {}, history: {}, settings: { theme: 'system', cur: '₹' }, lastGroup: null });
 
+let seen = null; // the stored text this window last read or wrote
 function load() {
   try {
-    const s = JSON.parse(localStorage.getItem(KEY));
+    seen = localStorage.getItem(KEY);
+    const s = JSON.parse(seen);
     if (s && s.v === 1) return { ...empty(), ...s, settings: { ...empty().settings, ...s.settings } };
   } catch {}
   return empty();
@@ -27,17 +30,33 @@ export function save() {
   t = setTimeout(flush, 120);
   listeners.forEach((f) => f());
 }
+let full = false; // the last write did not fit
 export function flush() {
   clearTimeout(t);
-  try { localStorage.setItem(KEY, JSON.stringify(state)); }
-  catch (e) { listeners.forEach((f) => f('quota')); }
+  t = null;
+  const news = catchUp();
+  try { const text = JSON.stringify(state); localStorage.setItem(KEY, text); seen = text; }
+  catch { full = true; return listeners.forEach((f) => f('quota')); }
+  if (full) { full = false; listeners.forEach((f) => f('fits')); }
+  if (news) listeners.forEach((f) => f('external'));
 }
+/** Another window of the app may have stored something since: take it in, so the next write keeps both. */
+function catchUp() {
+  let raw, theirs;
+  try { raw = localStorage.getItem(KEY); if (raw === seen || !raw) return false; theirs = JSON.parse(raw); } catch { return false; }
+  absorb(state, JSON.parse(seen || 'null'), { ...empty(), ...theirs });
+  seen = raw;
+  return true;
+}
+/** Remove everything. Nothing in memory may be written back when the page closes. */
+export function erase() { clearTimeout(t); removeEventListener('pagehide', flush); localStorage.removeItem(KEY); state = empty(); seen = null; }
 export const onChange = (f) => listeners.add(f);
-addEventListener('storage', (e) => { if (e.key === KEY) { state = load(); listeners.forEach((f) => f('external')); } });
+addEventListener('storage', (e) => { if (e.key !== KEY) return; if (!e.newValue) { clearTimeout(t); state = load(); } else if (!catchUp()) return; listeners.forEach((f) => f('external')); });
 addEventListener('pagehide', flush);
 
 // Push settings belong to this phone, never to a backup made on another one.
-export function replaceState(s) { const { push, pushAt } = state.settings || {}; state = { ...empty(), ...s, settings: { ...empty().settings, ...(s.settings || {}), push, pushAt } }; flush(); listeners.forEach((f) => f()); }
+// False when it does not fit: then nothing changes.
+export function replaceState(s) { const { push, pushAt, pushKey } = state.settings || {}, next = { ...empty(), ...s, settings: { ...empty().settings, ...(s.settings || {}), push, pushAt, pushKey } }; try { const text = JSON.stringify(next); localStorage.setItem(KEY, text); seen = text; } catch { return false; } state = next; flush(); listeners.forEach((f) => f()); return true; }
 
 // ---------- people ----------
 export function addPerson(name, extra = {}) {
@@ -51,7 +70,13 @@ export function addPerson(name, extra = {}) {
 }
 export const person = (id) => state.people[id] || { id, name: 'Unknown', missing: true };
 export const pname = (id, you = true) => (id === state.me && you ? 'You' : person(id).name);
-export const firstName = (id) => (id === state.me ? 'You' : person(id).name.split(' ')[0]);
+/** First name; two words when somebody else has the same first name. */
+export function firstName(id) {
+  if (id === state.me) return 'You';
+  const w = person(id).name.split(' '), f = w[0];
+  const shared = w.length > 1 && Object.values(state.people).some((p) => p.id !== id && !p.deleted && p.name.startsWith(f) && (p.name.length === f.length || p.name[f.length] === ' '));
+  return shared ? w.slice(0, 2).join(' ') : f;
+}
 
 // ---------- groups ----------
 export function addGroup(name, memberIds = []) {
@@ -61,11 +86,32 @@ export function addGroup(name, memberIds = []) {
   save();
   return id;
 }
-export const groupList = () => Object.values(state.groups).filter((g) => !g.deleted && !g.archived).sort((a, b) => lastActivity(b) - lastActivity(a));
-export function lastActivity(g) {
-  let m = g.createdAt;
-  for (const e of Object.values(state.expenses)) if (e.gid === g.id && !e.deleted && e.updatedAt > m) m = e.updatedAt;
-  return m;
+// Removal is a list that travels with the group settings: a live group merges members from every
+// phone, so dropping an id from `members` alone would bring the person back on the next sync.
+const touch = (g) => { g.updatedAt = Date.now(); };
+export function removeMember(gid, id) {
+  const g = state.groups[gid];
+  g.removed = [...new Set([...(g.removed || []), id])];
+  g.metaAt = Math.max(Date.now(), (g.metaAt || 0) + 1);
+  (g.gone ||= {})[id] = g.metaAt;
+  touch(g);
+  save();
+}
+export function addMember(gid, id) {
+  const g = state.groups[gid];
+  const gone = (g.removed || []).includes(id);
+  if (!gone && g.members.includes(id)) return;
+  if (!g.members.includes(id)) g.members.push(id);
+  if (gone) { g.removed = g.removed.filter((x) => x !== id); g.metaAt = Math.max(Date.now(), (g.metaAt || 0) + 1); (g.gone ||= {})[id] = -g.metaAt; }
+  touch(g);
+  save();
+}
+/** Groups in use, the one with the latest change first. */
+export function groupList() {
+  const last = {};
+  for (const g of Object.values(state.groups)) if (!g.deleted && !g.archived) last[g.id] = g.createdAt;
+  for (const e of Object.values(state.expenses)) if (!e.deleted && e.updatedAt > last[e.gid]) last[e.gid] = e.updatedAt;
+  return Object.keys(last).map((id) => state.groups[id]).sort((a, b) => last[b.id] - last[a.id]);
 }
 
 // ---------- expenses ----------
@@ -135,5 +181,6 @@ function db() {
     r.onerror = () => rej(r.error);
   }));
 }
-export async function putReceipt(id, blob) { const d = await db(); return new Promise((res, rej) => { const tx = d.transaction('receipts', 'readwrite'); tx.objectStore('receipts').put(blob, id); tx.oncomplete = res; tx.onerror = () => rej(tx.error); }); }
+export async function putReceipt(id, blob) { const d = await db(); return new Promise((res, rej) => { const tx = d.transaction('receipts', 'readwrite'); tx.objectStore('receipts').put(blob, id); tx.oncomplete = res; tx.onerror = tx.onabort = () => rej(tx.error); }); } // full storage only aborts
+export async function dropReceipt(id) { (await db()).transaction('receipts', 'readwrite').objectStore('receipts').delete(id); }
 export async function getReceipt(id) { const d = await db(); return new Promise((res) => { const r = d.transaction('receipts').objectStore('receipts').get(id); r.onsuccess = () => res(r.result); r.onerror = () => res(null); }); }

@@ -1,0 +1,61 @@
+# what was said | who paid > who got it, amount. "expense" is something bought, not money going back.
+Rahul ne mujhe 500 wapas kiye | Rahul > me 500
+maine Rahul ko 500 wapas kiye | me > Rahul 500
+Rahul ne 500 lauta diye | Rahul > me 500
+Priya ko 300 de diye wapas | me > Priya 300
+Deepak se 700 mil gaye | Deepak > me 700
+Rahul ne Priya ko 400 wapas diye | Rahul > Priya 400
+maine Priya ka udhaar chuka diya 250 | me > Priya 250
+Rahul ka hisaab clear 900 usne de diye | Rahul > me 900
+Priya ne mujhe gpay kiya 650 | Priya > me 650
+maine Deepak ko upi kar diya 1200 | me > Deepak 1200
+राहुल ने मुझे 500 वापस किए | Rahul > me 500
+मैंने राहुल को 500 वापस किए | me > Rahul 500
+राहुल ने 500 लौटा दिए | Rahul > me 500
+दीपक से 700 मिल गए | Deepak > me 700
+राहुल ने प्रिया को 400 वापस दिए | Rahul > Priya 400
+प्रिया ने मुझे 650 ट्रांसफर किए | Priya > me 650
+Rahul paid me back 500 | Rahul > me 500
+I paid Priya back 300 | me > Priya 300
+Deepak gave me 700 | Deepak > me 700
+I sent Rahul 450 on gpay | me > Rahul 450
+Rahul ne dinner ke 500 diye | expense
+Priya ko chhod ke chai 300 | expense
+wapas ki taxi 400 Rahul ne di | expense
+वापस की टैक्सी 400 राहुल ने दी | expense
+Deepak ne mujhe 800 lauta diye | Deepak > me 800
+maine Priya ko 350 lauta diye | me > Priya 350
+Rahul ne mere 600 wapas kar diye | Rahul > me 600
+Priya se 200 wapas mile | Priya > me 200
+Priya ne Deepak ko 150 lautaye | Priya > Deepak 150
+Rahul ko paytm kar diye 275 | me > Rahul 275
+mujhe Rahul se 1000 mile | Rahul > me 1000
+Deepak ko cash me 500 diye | me > Deepak 500
+maine Rahul ke 900 chuka diye | me > Rahul 900
+Rahul ne transfer kiya mujhe 320 | Rahul > me 320
+दीपक ने मुझे 800 लौटा दिए | Deepak > me 800
+मैंने प्रिया को 350 लौटा दिए | me > Priya 350
+प्रिया से 200 वापस मिले | Priya > me 200
+प्रिया ने दीपक को 150 लौटाए | Priya > Deepak 150
+राहुल को 275 पेटीएम कर दिए | me > Rahul 275
+मुझे राहुल से एक हजार मिले | Rahul > me 1000
+Priya returned 200 | Priya > me 200
+I settled 900 with Rahul | me > Rahul 900
+got 1000 from Rahul | Rahul > me 1000
+Priya transferred 150 to Deepak | Priya > Deepak 150
+Rahul ne mujhe chai pilayi 40 | expense
+Priya ke liye gift 500 | expense
+return flight 6000 Deepak ne book ki | expense
+वापसी की फ्लाइट 6000 दीपक ने बुक की | expense
+Rahul ka hisaab clear, usne 900 de diye | Rahul > me 900
+Priya ka udhaar maine chuka diya 250 | me > Priya 250
+Rahul se 500 udhaar liye | expense
+cab 300 paid by Rahul on upi | expense
+Rahul paid 500 upi | expense
+Priya ne mujhe dinner khilaya 700 | expense
+hotel ko 5000 transfer kiye Rahul ne | expense
+Deepak ne sabko 200 diye | expense
+dinner 900 cash diya Priya ne | expense
+got 3 tickets 900 from Rahul | expense
+Rahul gave me a lift petrol 200 | expense
+Priya ko cake ke liye 400 diye | expense

@@ -4,11 +4,14 @@
 import { Worker } from 'node:worker_threads';
 import assert from 'node:assert/strict';
 
+//   MIX=<folder of the live version> gives every second phone the old app, as in the days after a release
 const mode = process.argv[2] || 'nainital';
 const rupee = (p) => '₹' + (p / 100).toLocaleString('en-IN');
 
+let made = 0;
 function phone(name, skew = 0) {
-  const w = new Worker(new URL('./phone.mjs', import.meta.url), { workerData: { name, skew } });
+  const js = process.env.MIX && made++ % 2 ? new URL(`file://${process.env.MIX}/js/`).href : null;
+  const w = new Worker(new URL('./phone.mjs', import.meta.url), { workerData: { name, skew, js } });
   let n = 0;
   const wait = new Map();
   const ready = new Promise((r) => w.once('message', r));
@@ -17,8 +20,8 @@ function phone(name, skew = 0) {
   return { name, ready, call, stop: () => w.terminate() };
 }
 
-async function converge(phones) {
-  for (let round = 0; round < 2; round++) for (const p of phones) await p.call('settle');
+async function converge(phones, n) {
+  for (let round = 0; round < 2; round++) for (const p of phones) await p.call('settle', { n });
   const dumps = await Promise.all(phones.map((p) => p.call('dump')));
   const ref = dumps[0].canon.join('\n');
   dumps.forEach((d, i) => {
@@ -157,6 +160,45 @@ async function roles() {
   [namit, deepak, fake].forEach((p) => p.stop());
 }
 
-await (mode === 'stress' ? stress() : mode === 'roles' ? roles() : nainital());
+// People leave, come back and join late, while other phones are offline or have a slow clock.
+async function people() {
+  const namit = phone('Namit'), deepak = phone('Deepak', -4 * 60 * 1000), late = phone('Late', 90 * 1000);
+  await Promise.all([namit.ready, deepak.ready, late.ready]);
+  const g = await namit.call('create', { name: 'Goa', me: 'Namit', others: ['Deepak', 'Priya', 'Rahul', 'Himi'] });
+  await deepak.call('join', { gid: g.gid, key: g.key, as: g.people.Deepak });
+  const wrong = [];
+  const check = async (what, phones, inn) => {
+    await converge(phones, 4);
+    for (const p of phones) { const r = await p.call('roster'); if (r.in.join() !== [...inn].sort().join()) wrong.push(`${what}: ${p.name} sees ${r.in.join(', ')}`); }
+    console.log(what, wrong.some((w) => w.startsWith(what)) ? 'WRONG' : 'ok');
+  };
+  const two = [namit, deepak];
+  await namit.call('add', { text: 'dinner 1200 paid by Priya' });
+  await namit.call('drop', { name: 'Priya' });
+  await check('removed on one phone, gone on both', two, ['Namit', 'Deepak', 'Rahul', 'Himi']);
+  await deepak.call('addOffline', { text: 'cab 400 paid by Rahul' });
+  await namit.call('drop', { name: 'Rahul' });
+  await check('removed while the other phone was offline adding an expense with them', two, ['Namit', 'Deepak', 'Himi']);
+  await namit.call('back', { name: 'Priya' });
+  await check('added back', two, ['Namit', 'Deepak', 'Priya', 'Himi']);
+  await namit.call('promote', { name: 'Deepak' }); await deepak.call('settle');
+  await deepak.call('drop', { name: 'Priya' });
+  await check('removed again by a phone with a slow clock', two, ['Namit', 'Deepak', 'Himi']);
+  // The app before this one (MIX) could not add anybody back, so the new phone does it there.
+  await Promise.all([namit.call('drop', { name: 'Himi', offline: true }), (process.env.MIX ? namit : deepak).call('back', { name: 'Rahul', offline: true })]);
+  await check('one removes, another adds back, at the same time', two, ['Namit', 'Deepak', 'Rahul']);
+  await late.call('join', { gid: g.gid, key: g.key, as: g.people.Rahul });
+  await check('a phone that joins later sees the same people', [namit, deepak, late], ['Namit', 'Deepak', 'Rahul']);
+  await namit.call('drop', { name: 'Rahul' });
+  await check('someone removed while their own phone is in the group', [namit, deepak, late], ['Namit', 'Deepak']);
+  const again = phone('Again'); await again.ready;
+  await again.call('join', { gid: g.gid, key: g.key, as: g.people.Himi });
+  await check('a removed person opens the old invite: stays removed', [namit, deepak, again], ['Namit', 'Deepak']);
+  for (const w of wrong) console.log('  ' + w);
+  [namit, deepak, late, again].forEach((p) => p.stop());
+  assert.equal(wrong.length, 0);
+}
+
+await (mode === 'stress' ? stress() : mode === 'roles' ? roles() : mode === 'people' ? people() : nainital());
 console.log('\nPASS');
 process.exit(0);

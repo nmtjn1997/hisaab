@@ -28,19 +28,19 @@ export async function verifyGoogleToken(jwt, clientId, keys, now = Date.now()) {
 
 const hmacKey = (secret) => crypto.subtle.importKey('raw', utf8(secret), { name: 'HMAC', hash: 'SHA-256' }, false, ['sign', 'verify']);
 
-/** Our session: base64url(JSON {u, exp}) + '.' + HMAC. `u` is the account id. */
+/** Our session: base64url(JSON {u, iat, exp}) + '.' + HMAC. `u` is the account id. */
 export async function makeSession(uidHash, secret, days = 90, now = Date.now()) {
-  const body = b64u(utf8(JSON.stringify({ u: uidHash, exp: now + days * 864e5 })));
+  const body = b64u(utf8(JSON.stringify({ u: uidHash, iat: now, exp: now + days * 864e5 })));
   return `${body}.${b64u(await crypto.subtle.sign('HMAC', await hmacKey(secret), utf8(body)))}`;
 }
 
-/** Account id from a session, or null if it is forged or expired. */
+/** {u: account id, at: when it was issued} from a session, or null if it is forged or expired. Sessions without iat last 90 days. */
 export async function readSession(token, secret, now = Date.now()) {
   const [body, sig] = String(token || '').split('.');
   if (!body || !sig) return null;
   try {
     if (!(await crypto.subtle.verify('HMAC', await hmacKey(secret), b64uDecode(sig), utf8(body)))) return null;
     const d = json(body);
-    return d.exp > now && /^[0-9a-f]{32}$/.test(d.u) ? d.u : null;
+    return d.exp > now && /^[0-9a-f]{32}$/.test(d.u) ? { u: d.u, at: d.iat || d.exp - 90 * 864e5 } : null;
   } catch { return null; }
 }

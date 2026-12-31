@@ -1,10 +1,11 @@
 // Hisaab live groups. One Durable Object per group: strongly consistent, merges on write.
 // The group key never leaves the client in a URL the server sees; only its SHA-256 is stored.
 import { DurableObject } from 'cloudflare:workers';
-import { cleanGroup, mergeGroup } from '../js/merge.js';
+import { cleanGroup, mergeGroup, carry } from '../js/merge.js';
 import { diffEntry } from '../js/history.js';
 import { admit, guard, applyRoleOps, adminPids, pendingClaims } from '../js/access.js';
 import { sendPush, allowedEndpoint, pushLines } from '../js/webpush.js';
+import { scrub } from '../js/scrub.js';
 import { verifyGoogleToken, makeSession, readSession } from '../js/auth.js';
 
 const ORIGINS = [/^https:\/\/([\w-]+\.)?(hisaab-s4u|gethisaab)\.pages\.dev$/, /^https:\/\/nmtjn1997\.github\.io$/, /^http:\/\/(localhost|127\.0\.0\.1):\d+$/];
@@ -30,14 +31,23 @@ export class GroupDO extends DurableObject {
   writes = [];
   // Bill photos live with their group, in chunks (storage values are size-limited), behind the group key.
   // Account backups use their own object (named "acct:<account id>"), never a group's.
-  async getBackup() {
+  // "Sign out on all phones" stores a moment; every session issued up to then is refused.
+  async signedOut(at) { return at <= ((await this.ctx.storage.get('cut')) || 0); }
+  async signOutAll(at) {
+    if (await this.signedOut(at)) return false;
+    await this.ctx.storage.put('cut', Date.now());
+    return true;
+  }
+  async getBackup(at = Infinity) {
+    if (await this.signedOut(at)) return null;
     const meta = await this.ctx.storage.get('bm');
     if (!meta) return { rev: 0, at: null, data: null };
     const parts = await this.ctx.storage.get(Array.from({ length: meta.n }, (_, i) => `bc:${i}`));
     return { rev: meta.rev, at: meta.at, data: JSON.parse(Array.from({ length: meta.n }, (_, i) => parts.get(`bc:${i}`)).join('')) };
   }
   /** Compare-and-swap: only accepted if the phone merged on top of the latest copy. */
-  async putBackup(rev, text) {
+  async putBackup(rev, text, at) {
+    if (await this.signedOut(at)) return { status: 401, body: { error: 'signed out' } };
     const meta = (await this.ctx.storage.get('bm')) || { rev: 0, n: 0 };
     if (rev !== meta.rev) return { status: 409, body: { error: 'stale', rev: meta.rev } };
     const n = Math.ceil(text.length / CHUNK) || 1;
@@ -101,7 +111,7 @@ export class GroupDO extends DurableObject {
     if (newHash && !budget()) return { status: 429, body: { error: 'slow down' } };
     if (newHash && cur) { cur.keyHash = newHash; await this.ctx.storage.put('g', cur); return { status: 200, body: { rev: cur.rev, data: cur.data, roles } }; }
     const g0 = incoming ? guard(cur?.data || null, cleanGroup(incoming), who) : { inc: null, denied: [] };
-    const inc = g0.inc;
+    const inc = carry(cur?.data, g0.inc);
     const before = cur?.data?.expenses || {};
     const data = mergeGroup(cur?.data || null, inc) || cleanGroup(null);
     const hist = (await this.ctx.storage.get('hist')) || { seq: 0, items: [] };
@@ -172,7 +182,7 @@ async function report(req, env, origin) {
   if (text.length > 8000) return json({ error: 'too large' }, 413, origin);
   let b; try { b = JSON.parse(text); } catch { return json({ error: 'bad json' }, 400, origin); }
   await env.DB.prepare('INSERT INTO errors (ts, day, uid, msg, stack, route, version, ua) VALUES (?, ?, ?, ?, ?, ?, ?, ?)')
-    .bind(Date.now(), day(), clip(b.uid, 24), clip(b.msg, 300), clip(b.stack, 2000), clip(b.route, 40), clip(b.version, 20), clip(req.headers.get('User-Agent'), 160)).run();
+    .bind(Date.now(), day(), clip(b.uid, 24), clip(scrub(b.msg), 300), clip(scrub(b.stack), 2000), clip(b.route, 40), clip(b.version, 20), clip(req.headers.get('User-Agent'), 160)).run();
   return json({ ok: true }, 200, origin);
 }
 
@@ -246,12 +256,14 @@ async function googleSignIn(req, env, origin) {
   return json({ session: await makeSession(u, env.SESSION_SECRET), email: who.email, name: who.name, ...meta }, 200, origin);
 }
 
-async function backup(req, env, origin) {
+async function backup(req, env, origin, all = false) {
   if (await limited(req, env)) return json({ error: 'slow down' }, 429, origin);
-  const u = await readSession((req.headers.get('Authorization') || '').replace(/^Bearer\s+/i, ''), env.SESSION_SECRET || '');
-  if (!u) return json({ error: 'signed out' }, 401, origin);
-  const stub = env.GROUPS.get(env.GROUPS.idFromName('acct:' + u));
-  if (req.method === 'GET') return json(await stub.getBackup(), 200, origin);
+  const s = await readSession((req.headers.get('Authorization') || '').replace(/^Bearer\s+/i, ''), env.SESSION_SECRET || '');
+  const out = () => json({ error: 'signed out' }, 401, origin);
+  if (!s) return out();
+  const stub = env.GROUPS.get(env.GROUPS.idFromName('acct:' + s.u));
+  if (all) return req.method !== 'POST' ? json({ error: 'method' }, 405, origin) : (await stub.signOutAll(s.at)) ? json({ ok: true }, 200, origin) : out();
+  if (req.method === 'GET') { const b = await stub.getBackup(s.at); return b ? json(b, 200, origin) : out(); }
   if (req.method !== 'PUT') return json({ error: 'method' }, 405, origin);
   if ((+req.headers.get('Content-Length') || 0) > MAX_BACKUP) return json({ error: 'too large' }, 413, origin);
   const text = await req.text();
@@ -259,7 +271,7 @@ async function backup(req, env, origin) {
   let b;
   try { b = JSON.parse(text); } catch { return json({ error: 'bad json' }, 400, origin); }
   if (!b || !Number.isInteger(b.rev) || !b.data || typeof b.data !== 'object' || b.data.v !== 1) return json({ error: 'bad backup' }, 400, origin);
-  const r = await stub.putBackup(b.rev, JSON.stringify(b.data));
+  const r = await stub.putBackup(b.rev, JSON.stringify(b.data), s.at);
   return json(r.body, r.status, origin);
 }
 
@@ -319,11 +331,12 @@ export default {
     if (req.method === 'OPTIONS') return new Response(null, { status: 204, headers: cors(origin) });
     const url = new URL(req.url);
     const path = url.pathname;
-    if (path === '/version') return json({ build: BUILD }, 200, origin);
+    if (path === '/version') return json({ build: BUILD, sum: env.SUM || '' }, 200, origin);
     if (path === '/t' && req.method === 'POST') return track(req, env, origin);
     if (path === '/e' && req.method === 'POST') return report(req, env, origin);
     if (path === '/auth/google' && req.method === 'POST') return googleSignIn(req, env, origin);
     if (path === '/me/backup') return backup(req, env, origin);
+    if (path === '/me/signout-all') return backup(req, env, origin, true);
     if (path === '/push/sub' && req.method === 'POST') return pushSub(req, env, origin);
     if (path === '/push/inbox' && req.method === 'POST') return pushInbox(req, env, origin);
     if (path.startsWith('/admin/')) {

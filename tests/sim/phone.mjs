@@ -9,10 +9,11 @@ globalThis.localStorage = { getItem: (k) => (mem.has(k) ? mem.get(k) : null), se
 globalThis.addEventListener = () => {};
 globalThis.removeEventListener = () => {};
 
-const S = await import('../../js/store.js');
-const Sync = await import('../../js/sync.js');
-const { parseExpense } = await import('../../js/parse.js');
-const { computeOwed, balances } = await import('../../js/money.js');
+const JS = workerData.js || new URL('../../js/', import.meta.url).href; // the app version this phone runs
+const S = await import(JS + 'store.js');
+const Sync = await import(JS + 'sync.js');
+const { parseExpense } = await import(JS + 'parse.js');
+const { computeOwed, balances } = await import(JS + 'money.js');
 const st = () => S.state;
 let gid = null;
 const stats = { requests: 0, failed: 0, busy: 0, ms: [] };
@@ -25,8 +26,9 @@ const syncTimed = async (opts) => {
   return r;
 };
 // Let chained follow-up syncs finish.
-const settle = async () => { for (let i = 0; i < 12; i++) { await new Promise((r) => setTimeout(r, 450)); await syncTimed(); } };
+const settle = async (n = 12) => { for (let i = 0; i < n; i++) { await new Promise((r) => setTimeout(r, 450)); await syncTimed(); } };
 
+const byName = (name) => st().groups[gid].members.find((id) => st().people[id]?.name === name);
 function members() { return st().groups[gid].members; }
 function addFromText(text) {
   const d = parseExpense(text, { people: Object.values(st().people), members: members(), me: st().me });
@@ -38,6 +40,11 @@ function addFromText(text) {
   for (const id of [...Object.keys(paid), ...Object.keys(owed)]) if (!g.members.includes(id)) g.members.push(id);
   return S.upsertExpense({ gid, desc: d.desc, amount: d.amount, date: d.date, category: d.category, paid, owed, split: { mode: 'exact', parts: owed }, text });
 }
+
+// The version before store.js had these did it in the app itself, and could not add anybody back.
+const metaAt = (g) => { g.metaAt = Math.max(Date.now(), (g.metaAt || 0) + 1); S.save(); };
+const removeMember = S.removeMember || ((id, who) => { const g = st().groups[id]; g.removed = [...new Set([...(g.removed || []), who])]; metaAt(g); });
+const addMember = S.addMember;
 
 const handlers = {
   async create({ name, me, others }) {
@@ -75,7 +82,7 @@ const handlers = {
     return { ok: true };
   },
   async revert({ id }) {
-    const { revertPatch } = await import('../../js/history.js');
+    const { revertPatch } = await import(JS + 'history.js');
     const h = [...S.historyFor(gid)].reverse().find((x) => x.eid === id && x.by !== st().me && x.kind !== 'add');
     if (!h) return { none: true };
     S.upsertExpense({ id, ...revertPatch(h) });
@@ -86,9 +93,14 @@ const handlers = {
   async promote({ name }) { const g = st().groups[gid]; const pid = Object.values(st().people).find((p) => p.name === name).id; g.live.pendingRoles = { admins: { [Sync.remoteId(gid, pid)]: true } }; await Sync.sync(gid, { push: 'force' }); return {}; },
   async role() { const g = st().groups[gid]; return { admin: g.live.admin, admins: g.live.admins, name: g.name, wants: g.live.wants, pending: g.live.pending }; },
   async approveAll() { const g = st().groups[gid]; await syncTimed({ push: false }); g.live.pendingRoles = { approve: (g.live.pending || []).map((p) => p.id) }; await Sync.sync(gid, { push: 'force' }); return { approved: g.live.pendingRoles ? 0 : 1 }; },
+  // Adding and removing people, optionally without a connection (the next sync carries it).
+  async drop({ name, offline }) { removeMember(gid, byName(name)); if (!offline) await syncTimed(); return {}; },
+  async back({ name, offline }) { addMember(gid, byName(name)); if (!offline) await syncTimed(); return {}; },
+  async addOffline({ text }) { return { id: addFromText(text) }; },
+  async roster() { const g = st().groups[gid], n = (id) => st().people[id]?.name || '?'; return { in: g.members.filter((id) => !(g.removed || []).includes(id)).map(n).sort(), out: (g.removed || []).map(n).sort(), all: g.members.length }; },
   async del({ id }) { S.softDelete(id); await syncTimed(); return { ok: true }; },
   async pull() { await syncTimed({ push: false }); return {}; },
-  async settle() { await settle(); return {}; },
+  async settle({ n } = {}) { await settle(n); return {}; },
   async ids() { return Object.values(st().expenses).filter((e) => e.gid === gid && !e.deleted).map((e) => e.id); },
   async dump() {
     const exps = Object.values(st().expenses).filter((e) => e.gid === gid).sort((a, b) => a.id.localeCompare(b.id));

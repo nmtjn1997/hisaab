@@ -10,7 +10,7 @@ function fit(g, text, max) {
   while (t.length > 1 && g.measureText(t + '…').width > max) t = t.slice(0, -1);
   return t + '…';
 }
-function rr(g, x, y, w, h, r) { g.beginPath(); g.roundRect(x, y, w, h, r); }
+function rr(g, x, y, w, h, r) { g.beginPath(); if (g.roundRect) return g.roundRect(x, y, w, h, r); r = Math.min(r, w / 2, h / 2); g.moveTo(x + r, y); g.arcTo(x + w, y, x + w, y + h, r); g.arcTo(x + w, y + h, x, y + h, r); g.arcTo(x, y + h, x, y, r); g.arcTo(x, y, x + w, y, r); g.closePath(); }
 
 /**
  * @param {{title:string, subtitle:string, total:string, rows:{from:string,to:string,amount:string,upi?:string}[], people:{name:string,net:string,sign:number}[], footer:string}} d
