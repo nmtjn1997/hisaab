@@ -441,3 +441,18 @@ main:focus { outline: none; }
 .thin { border: 0; border-top: 1px solid var(--line, var(--surface-2)); margin: 14px 0 0; }
 .receipt-img.small { max-height: 130px; object-fit: cover; object-position: top; }
 #full { position: sticky; top: 0; z-index: 30; margin: 0; padding-top: calc(10px + var(--safe-t)); border-radius: 0; align-items: center; background: var(--bg); background: color-mix(in srgb, var(--warn) 16%, var(--bg)); }
+
+/* Swipe rows (js/swipe.js). The browser keeps up and down; sideways is ours. */
+[data-swipe] { touch-action: pan-y pinch-zoom; -webkit-touch-callout: none; }
+[data-swipe], [data-swipe] a { -webkit-user-drag: none; }
+.list { position: relative; }
+.sw-on, .sw-on:active { position: relative; z-index: 1; background: var(--surface); }
+.sw-panel { position: absolute; left: 0; right: 0; overflow: hidden; background: var(--surface-2); }
+.sw-panel button { position: absolute; inset: 0; display: none; align-items: center; border: 0; background: var(--accent); color: var(--on-accent); font: 700 12px var(--font); cursor: pointer; }
+.sw-panel[data-side=left] .left, .sw-panel[data-side=right] .right { display: flex; }
+.sw-panel .left { justify-content: flex-end; }
+.sw-panel .bad { background: #d92d3a; color: #fff; }
+.sw-panel span { width: 88px; display: grid; justify-items: center; gap: 3px; transition: transform .15s; }
+.sw-panel.far .right span { transform: translateX(18px) scale(1.12); }
+.sw-panel.far .left span { transform: translateX(-18px) scale(1.12); }
+.nav a[aria-label="Add expense"] { -webkit-touch-callout: none; -webkit-user-select: none; user-select: none; }

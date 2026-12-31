@@ -32,8 +32,16 @@ export function payload(gid) {
   for (const e of exps) { const { gid: _g, imported: _i, ...rest } = mapExp(e, f); expenses[rest.id] = rest; }
   const comments = {};
   for (const c of Object.values(st.comments || {})) if (c.gid === gid) { const { gid: _g, ...rest } = c; comments[c.id] = { ...rest, by: f(c.by) }; }
-  const meta = g.metaAt ? { weights: mapObj(g.weights, f), removed: (g.removed || []).map(f), gone: mapObj(g.gone, f), cur: g.cur || null, budget: g.budget || null, start: g.start || null, end: g.end || null, at: g.metaAt } : null;
+  const meta = g.metaAt ? { weights: mapObj(g.weights, f), removed: (g.removed || []).map(f), gone: mapObj(g.gone, f), cur: g.cur || null, budget: g.budget || null, start: g.start || null, end: g.end || null, ...(g.files === undefined ? {} : { files: g.files }), at: g.metaAt } : null;
   return { name: g.name, nameAt: g.nameAt || g.createdAt || 0, members: g.members.map(f), people, expenses, comments, meta };
+}
+
+// The bill file an expense keeps. This phone's own stays until the group has one, unless it was taken off.
+function billOf(re, le) {
+  if (!le?.receiptId || le.receiptId === re.receiptId) return re.receiptId;
+  if (le.receiptId !== re.picOff) return re.receiptId || le.receiptId;
+  S.dropReceipt(le.receiptId).catch(() => {});
+  return re.receiptId;
 }
 
 /** Write merged remote data into local state. Returns how many expenses changed. */
@@ -52,7 +60,7 @@ export function apply(gid, raw) {
     const le = st.expenses[id];
     // Compare in the shared (remote id) form so every phone breaks ties the same way.
     if (isNewer(data.expenses[id], le && mapExp(le, toRemote(g)))) {
-      st.expenses[id] = { ...re, gid, receiptId: re.receiptId || le?.receiptId };
+      st.expenses[id] = { ...re, gid, receiptId: billOf(re, le) };
       changed++;
     }
   }
@@ -65,7 +73,7 @@ export function apply(gid, raw) {
   for (const m of members) if (!g.members.includes(m)) { g.members.push(m); changed++; }
   // Members cannot change group settings, so the server's copy always wins on their phones.
   const member = g.live?.admin === false;
-  if (data.meta && (member ? JSON.stringify(data.meta) !== JSON.stringify(g.metaSeen || null) : (data.meta.at || 0) > (g.metaAt || 0))) { g.metaSeen = data.meta; Object.assign(g, { removed: (data.meta.removed || []).map(f), cur: data.meta.cur, budget: data.meta.budget, start: data.meta.start, end: data.meta.end, metaAt: data.meta.at, ...(data.meta.weights ? { weights: mapObj(data.meta.weights, f) } : {}) }); changed++; }
+  if (data.meta && (member ? JSON.stringify(data.meta) !== JSON.stringify(g.metaSeen || null) : (data.meta.at || 0) > (g.metaAt || 0))) { g.metaSeen = data.meta; Object.assign(g, { removed: (data.meta.removed || []).map(f), cur: data.meta.cur, budget: data.meta.budget, start: data.meta.start, end: data.meta.end, metaAt: data.meta.at, ...(data.meta.weights ? { weights: mapObj(data.meta.weights, f) } : {}), ...(data.meta.files === undefined ? {} : { files: data.meta.files }) }); changed++; }
   if (data.meta) {
     const gone = mergeGone(member ? {} : g.gone, mapObj(data.meta.gone, f)), removed = removedFrom(g.removed, gone);
     if (JSON.stringify(removed) !== JSON.stringify([...(g.removed || [])].sort())) changed++;
@@ -150,7 +158,7 @@ function revertDenied(gid, data, denied) {
   const st = S.state, g = st.groups[gid], f = toLocal(g);
   for (const id of denied) {
     const srv = data.expenses?.[id];
-    if (srv) st.expenses[id] = { ...mapExp(srv, f), gid, receiptId: srv.receiptId || st.expenses[id]?.receiptId };
+    if (srv) st.expenses[id] = { ...mapExp(srv, f), gid, receiptId: billOf(srv, st.expenses[id]) };
     else delete st.expenses[id];
   }
   return denied.length;
@@ -203,14 +211,14 @@ export async function uploadPhoto(gid, rid, blob) {
     return r.ok;
   } catch { return false; }
 }
-/** Fetch a bill photo someone else in the group took. */
+/** Fetch a bill photo someone else in the group took. null: the server has none. undefined: could not ask. */
 export async function downloadPhoto(gid, rid) {
   const g = S.state.groups[gid];
   if (!g?.live?.key) return null;
   try {
     const r = await fetch(`${API}${gid}/photo/${rid}`, { headers: { 'X-Key': g.live.key } });
-    return r.ok ? await r.blob() : null;
-  } catch { return null; }
+    return r.ok ? await r.blob() : r.status === 404 ? null : undefined;
+  } catch { return undefined; }
 }
 export const liveLink = (gid) => `${location.origin}${location.pathname}#/join/${gid}~${S.state.groups[gid].live.key}`;
 export { mergeGroup };

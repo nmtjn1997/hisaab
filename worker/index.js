@@ -66,11 +66,34 @@ export class GroupDO extends DurableObject {
       if (index.length >= MAX_PHOTOS) return { status: 507, body: { error: 'photo limit reached' } };
       index.push(rid);
     }
+    // Taken off before this phone could send it: nothing to keep.
+    if (Object.values(cur.data?.expenses || {}).some((e) => e.picOff === rid)) return { status: 200, body: { ok: true, size: 0 } };
     const n = Math.ceil(bytes.byteLength / CHUNK);
     const puts = { photos: index, ['pm:' + rid]: { n, size: bytes.byteLength, type, at: Date.now() } };
     for (let i = 0; i < n; i++) puts[`pc:${rid}:${i}`] = bytes.slice(i * CHUNK, (i + 1) * CHUNK);
     await this.ctx.storage.put(puts);
-    return { status: 200, body: { ok: true, size: bytes.byteLength } };
+    return { status: 200, body: { ok: true, size: bytes.byteLength }, files: await this.fileSum() };
+  }
+  /** How many bill files this group keeps and how big they are. */
+  async fileSum() {
+    const all = [...(await this.ctx.storage.list({ prefix: 'pm:' })).values()], sum = { n: all.length, bytes: all.reduce((s, m) => s + m.size, 0) };
+    await this.ctx.storage.put('fs', sum);
+    return sum;
+  }
+  async removePhotos(rids) {
+    const keys = [];
+    for (const rid of rids) { const m = await this.ctx.storage.get('pm:' + rid); if (m) keys.push('pm:' + rid, ...Array.from({ length: m.n }, (_, i) => `pc:${rid}:${i}`)); }
+    for (let i = 0; i < keys.length; i += 128) await this.ctx.storage.delete(keys.slice(i, i + 128));
+    await this.ctx.storage.put('photos', ((await this.ctx.storage.get('photos')) || []).filter((r) => !rids.includes(r)));
+    return this.fileSum();
+  }
+  /** Site admin: delete every bill file of this group. The expenses stay and say their file was taken off, so phones drop their copies too. */
+  async dropFiles() {
+    const cur = await this.ctx.storage.get('g');
+    if (!cur) return null;
+    for (const e of Object.values(cur.data?.expenses || {})) if (e.receiptId) { e.picOff = e.receiptId; delete e.receiptId; }
+    await this.ctx.storage.put('g', { ...cur, rev: cur.rev + 1, updatedAt: Date.now() });
+    return this.removePhotos((await this.ctx.storage.get('photos')) || []);
   }
   async getPhoto(keyHash, rid) {
     const cur = await this.ctx.storage.get('g');
@@ -133,9 +156,12 @@ export class GroupDO extends DurableObject {
     const rev = (cur?.rev || 0) + (changed ? 1 : 0);
     if (changed) await this.ctx.storage.put('g', { keyHash, data, rev, updatedAt: Date.now() });
     if (wrote) await this.ctx.storage.put('hist', hist);
+    // A file taken off an expense is deleted, but only the file that very expense had.
+    const kept = new Set(Object.values(data.expenses).map((e) => e.receiptId)), off = Object.keys(before).filter((id) => before[id].receiptId && before[id].receiptId === data.expenses[id]?.picOff && !kept.has(before[id].receiptId)).map((id) => before[id].receiptId);
+    const files = off.length ? await this.removePhotos(off) : (await this.ctx.storage.get('fs')) ? null : await this.fileSum();
     const fresh = hist.items.filter((h) => h.seq > seq0);
     const notify = fresh.length ? { subs: Object.entries(access).filter(([d, v]) => d !== devFull && v.push && !v.seat && !(data.meta?.removed || []).includes(v.pid)).map(([, v]) => v.push), lines: pushLines(fresh, data) } : null;
-    return { status: 200, body: { rev, data, hist: hist.items.filter((h) => h.seq > histSince), roles, denied: g0.denied }, notify };
+    return { status: 200, body: { rev, data, hist: hist.items.filter((h) => h.seq > histSince), roles, denied: g0.denied }, notify, files };
   }
 }
 
@@ -186,12 +212,21 @@ async function report(req, env, origin) {
   return json({ ok: true }, 200, origin);
 }
 
+// Space used by a group's bill files, under the same one-way hash as its syncs. `oid` lets the admin page reach the group to delete them.
+async function noteFiles(env, id, stub, f) {
+  if (!env.DB) return;
+  await env.DB.batch([
+    env.DB.prepare('CREATE TABLE IF NOT EXISTS files (gid TEXT PRIMARY KEY, oid TEXT NOT NULL, n INTEGER, bytes INTEGER, at INTEGER)'),
+    env.DB.prepare('INSERT INTO files (gid, oid, n, bytes, at) VALUES (?, ?, ?, ?, ?) ON CONFLICT (gid) DO UPDATE SET n = excluded.n, bytes = excluded.bytes, at = excluded.at').bind((await sha256('g:' + id)).slice(0, 12), stub.id.toString(), f.n, f.bytes, Date.now()),
+  ]);
+}
+
 async function stats(env, days) {
   const since = day(Date.now() - (days - 1) * 864e5);
   const today = day(), d7 = day(Date.now() - 6 * 864e5);
   const q = (sql, ...a) => env.DB.prepare(sql).bind(...a).all().then((r) => r.results);
   const one = (sql, ...a) => env.DB.prepare(sql).bind(...a).first();
-  const [kpi, dau, byType, daily, routes, platforms, versions, refs, errs, syncDaily, syncKpi, groups, retention] = await Promise.all([
+  const [kpi, dau, byType, daily, routes, platforms, versions, refs, errs, syncDaily, syncKpi, groups, retention, files] = await Promise.all([
     one(`SELECT
       (SELECT COUNT(DISTINCT uid) FROM events WHERE day = ?) AS dau,
       (SELECT COUNT(DISTINCT uid) FROM events WHERE day >= ?) AS wau,
@@ -218,8 +253,9 @@ async function stats(env, days) {
        FROM (SELECT uid, MIN(day) AS day FROM events GROUP BY uid) f
        LEFT JOIN events e ON e.uid = f.uid
        WHERE f.day >= ? GROUP BY f.day ORDER BY f.day`, since),
+    q('SELECT gid, n, bytes, at FROM files WHERE n > 0 ORDER BY bytes DESC LIMIT 200').catch(() => []), // the table appears with the first file
   ]);
-  return { generatedAt: Date.now(), days, kpi, dau, byType, daily, routes, platforms, versions, refs, errs, syncDaily, syncKpi, groups, retention };
+  return { generatedAt: Date.now(), days, kpi, dau, byType, daily, routes, platforms, versions, refs, errs, syncDaily, syncKpi, groups, retention, files };
 }
 
 async function logs(env, kind, limit) {
@@ -343,6 +379,14 @@ export default {
       if (!isAdmin(req, env)) return json({ error: 'unauthorized' }, 401, origin);
       if (path === '/admin/stats') return json(await stats(env, Math.max(1, Math.min(90, +url.searchParams.get('days') || 30))), 200, origin);
       if (path === '/admin/logs') { const r = await logs(env, url.searchParams.get('kind'), +url.searchParams.get('limit')); return r ? json(r, 200, origin) : json({ error: 'kind' }, 400, origin); }
+      if (path === '/admin/files/delete' && req.method === 'POST') {
+        const gid = clip((await readJSON(req, 200))?.gid, 12), row = await env.DB.prepare('SELECT oid FROM files WHERE gid = ?').bind(gid).first().catch(() => null);
+        if (!row) return json({ error: 'not found' }, 404, origin);
+        const sum = await env.GROUPS.get(env.GROUPS.idFromString(row.oid)).dropFiles();
+        if (!sum) return json({ error: 'not found' }, 404, origin);
+        await env.DB.prepare('UPDATE files SET n = ?, bytes = ?, at = ? WHERE gid = ?').bind(sum.n, sum.bytes, Date.now(), gid).run();
+        return json(sum, 200, origin);
+      }
       return json({ error: 'not found' }, 404, origin);
     }
     const pm = path.match(/^\/g\/([\w-]{8,40})\/photo\/([\w-]{6,40})$/);
@@ -356,6 +400,7 @@ export default {
         if (!/^image\/(jpeg|png|webp)$/.test(type)) return json({ error: 'images only' }, 415, origin);
         if ((+req.headers.get('Content-Length') || 0) > MAX_PHOTO) return json({ error: 'too large' }, 413, origin);
         const r = await stub.putPhoto(await sha256(key), pm[2], await req.arrayBuffer(), type);
+        if (r.files) ctx.waitUntil(noteFiles(env, pm[1], stub, r.files).catch(() => {}));
         return json(r.body, r.status, origin);
       }
       if (req.method === 'GET') {
@@ -386,6 +431,7 @@ export default {
     const ps = typeof body.push === 'string' ? (allowedEndpoint(body.push) ? await subId(body.push) : '') : null;
     const r = await stub.sync(await sha256(key), body.data || null, nk ? await sha256(nk) : null, Math.max(0, +body.histSince || 0), dev, devFull, me, body.roles && typeof body.roles === 'object' ? body.roles : null, ps);
     if (r.notify?.subs.length && env.DB && env.VAPID_PRIVATE) ctx.waitUntil(deliver(env, r.notify.subs, { tag: 'g:' + m[1], url: '#/g/' + m[1], ...r.notify.lines }).catch(() => {}));
+    if (r.files) ctx.waitUntil(noteFiles(env, m[1], stub, r.files).catch(() => {}));
     // Sync health, keyed by a one-way hash of the group id: counts and timings, never content.
     if (env.DB) ctx.waitUntil((async () => {
       const gid = (await sha256('g:' + m[1])).slice(0, 12);

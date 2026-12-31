@@ -6,6 +6,7 @@ export const FLAGS = {
   voiceQuickStop: ['Quick voice stop', 'Stop listening 2.5s after you finish instead of 3.5s'],
   scan: ['Bill scan', 'Read a bill from a photo, screenshot or PDF'],
   bookings: ['Tickets and stays', 'Read flight, train and bus tickets and hotel bills, and show what is coming up in the group'],
+  swipe: ['Swipe rows', 'Swipe an expense to edit or delete it, a person to record a payment'],
   shortForm: ['Short form', 'Keep category, repeat and note folded under More'],
   dupCheck: ['Same expense check', 'Tell you when a friend may have added it already'],
   weights: ['Couples and families', 'Set a person to count as 2 or more in equal splits'],
@@ -24,7 +25,7 @@ export const FLAGS = {
 };
 // How Settings groups the switches.
 export const FLAG_GROUPS = [
-  ['Adding expenses', ['voice', 'voiceHindi', 'voiceQuickStop', 'scan', 'shortForm', 'dupCheck', 'hints']],
+  ['Adding expenses', ['voice', 'voiceHindi', 'voiceQuickStop', 'scan', 'swipe', 'shortForm', 'dupCheck', 'hints']],
   ['Trips and groups', ['bookings', 'weights', 'fund', 'nextPayer', 'insights', 'liveGroups']],
   ['Paying and sharing', ['upi', 'whatsapp', 'sheetsExport', 'splitwiseImport']],
   ['App', ['haptics', 'sampleData', 'telemetry']],

@@ -58,25 +58,28 @@ const SOON = new Set(['just', 'finally', 'already', 'today', 'yesterday', 'onlin
 const NOT_NAME = new Set(['transferred', 'transfer', 'sent', 'send', 'there', 'here', 'present', 'included', 'coming', 'involved', 'who', 'karo', 'kar', 'karna', 'bola', 'come', 'came', 'joined', 'too', 'think', 'mera', 'meri', 'mere', 'my', 'driver', 'waiter', 'guard', 'guide', 'cook', 'maid', 'owner', 'landlord', 'dukandar', 'bhaiya', 'shopkeeper', 'cleaner']);
 const HINDI_PAY = new Set(['diya', 'diye', 'kiya', 'kiye', 'chukaya', 'chukaye', 'bhara', 'bhare', 'bhari']);
 const REST = new Set(['rest', 'remaining', 'baaki', 'baki', 'others']);
+const OWN_FORM = { khane: 'khana', nashte: 'nashta', kamre: 'kamra', kiraye: 'kiraya' };
+// "800 lage", "kharch hue", "sabzi lene me", "doodh ke paise": how it was spent, not on what.
+const SPENT = new Set(['lag', 'lage', 'lagi', 'laga', 'lagaye', 'kharch', 'kharcha', 'hue', 'hua', 'hui', 'gaya', 'gaye', 'gayi', 'lene', 'kharidne', 'paise', 'paisa', 'chadhaye', 'chadhaya', 'bhara', 'bhari', 'dopahar', 'rat', 'pe', 'wale', 'wala']);
 const VERB_END = new Set(['dala', 'dali', 'dale', 'dalwaya', 'dalwayi', 'bharwaya', 'pilaya', 'pilayi', 'pilai', 'khilaya', 'khilayi', 'khilai', 'karaya', 'karayi', 'karwaya', 'karwayi', 'mangaya', 'mangayi', 'mangwaya', 'mangwayi', 'mangwaye', 'dalvaya', 'dalvayi', 'di', 'milke', 'milkar', 'kaat', 'banaya', 'banayi', 'subah', 'shaam', 'raat', 'aaj', 'the', 'tha', 'kharida', 'kharidi', 'kharide', 'chaaro', 'chaaron', 'charo', 'charon', 'teeno', 'teenon', 'too', 'joined', 'think', 'mistake', 'karo', 'bola', 'there', 'come', 'came']);
 // Paying someone back: "Priya paid me back 50", "Deepak ko 200 wapas diye", "settled 400 with Priya".
 const BACK = new Set(['back', 'wapas', 'vapas', 'wapis', 'vaapas', 'waapas', 'returned', 'return', 'repaid', 'settled', 'settle', 'cleared', 'lauta', 'lautaya', 'lautaye', 'lautae']);
 // These say money changed hands, but only when both sides are named: "Deepak se 700 mil gaye", "Priya ne mujhe gpay kiya 650".
 const MOVED = new Set(['transfer', 'transferred', 'sent', 'send', 'bheja', 'bheje', 'chuka', 'chukaya', 'chukaye', 'udhaar', 'udhar', 'hisaab', 'hisab', 'mil', 'mila', 'mile', 'received', 'got', 'gpay', 'upi', 'phonepe', 'paytm', 'cash']);
-const MOVED_FILL = new Set(['de', 'di', 'kar', 'gaye', 'gaya', 'gayi', 'gae', 'clear', 'tha', 'the', 'hai', 'hain', 'se', 'ne', 'ko', 'k', 'mein', 'liye']);
+const MOVED_FILL = new Set(['part', 'partial', 'payment', 'advance', 'de', 'di', 'kar', 'gaye', 'gaya', 'gayi', 'gae', 'clear', 'tha', 'the', 'hai', 'hain', 'se', 'ne', 'ko', 'k', 'mein', 'liye']);
 const BACK_FILL = new Set(['up', 'due', 'dues', 'money', 'paisa', 'paise', 'udhaar', 'cash', 'upi', 'gpay', 'phonepe', 'paytm', 'via', 'received', 'mila', 'mile', 'just', 'now', 'today', 'kal', 'settlement', 'debt', 'rupaye', 'rupay']);
 const PRON = new Set(['her', 'him', 'she', 'he', 'usne', 'uska', 'uski', 'use', 'usko', 'unhone', 'unka', 'unki', 'unko']);
 const DAYS = ['sunday', 'monday', 'tuesday', 'wednesday', 'thursday', 'friday', 'saturday'];
 
 export const CATEGORIES = {
-  food: ['dinner', 'lunch', 'breakfast', 'food', 'pizza', 'burger', 'biryani', 'swiggy', 'zomato', 'restaurant', 'cafe', 'coffee', 'chai', 'tea', 'snacks', 'drinks', 'beer', 'party', 'dominos', 'kfc', 'mcdonalds', 'momos', 'maggi', 'dessert', 'icecream', 'cake', 'meal', 'brunch', 'khana', 'thali', 'dhaba', 'coke', 'pepsi', 'juice', 'lassi', 'nimbu', 'paan', 'wine', 'whisky', 'vodka', 'rum', 'daaru', 'chips', 'samosa', 'dosa', 'paratha', 'noodles', 'pasta', 'sandwich', 'ice', 'icecreams', 'starters', 'buffet', 'nashta', 'nashte', 'khane', 'samose', 'samosas', 'biscuit', 'biscuits', 'popcorn', 'sandwiches', 'paani', 'pani', 'chicken', 'fish', 'mutton', 'prawns', 'pakode', 'pakoda', 'vada', 'sharab', 'namkeen'],
-  groceries: ['grocery', 'groceries', 'vegetables', 'sabzi', 'fruits', 'milk', 'blinkit', 'zepto', 'instamart', 'bigbasket', 'dmart', 'ration', 'eggs', 'bread', 'atta', 'rice'],
-  travel: ['uber', 'ola', 'cab', 'taxi', 'auto', 'rapido', 'metro', 'bus', 'train', 'flight', 'flights', 'ticket', 'tickets', 'irctc', 'toll', 'parking', 'trip', 'travel', 'hotel', 'stay', 'airbnb', 'hostel', 'oyo', 'villa', 'resort', 'homestay', 'scooter', 'scooty', 'bike', 'ferry', 'boat', 'cruise', 'locker', 'rickshaw', 'visa'],
+  food: ['dinner', 'lunch', 'breakfast', 'food', 'pizza', 'burger', 'biryani', 'swiggy', 'zomato', 'restaurant', 'cafe', 'coffee', 'chai', 'tea', 'snacks', 'drinks', 'beer', 'party', 'dominos', 'kfc', 'mcdonalds', 'momos', 'maggi', 'dessert', 'icecream', 'cake', 'meal', 'brunch', 'khana', 'thali', 'dhaba', 'coke', 'pepsi', 'juice', 'lassi', 'nimbu', 'paan', 'wine', 'whisky', 'vodka', 'rum', 'daaru', 'chips', 'samosa', 'dosa', 'paratha', 'noodles', 'pasta', 'sandwich', 'ice', 'icecreams', 'starters', 'buffet', 'nashta', 'nashte', 'khane', 'samose', 'samosas', 'biscuit', 'biscuits', 'popcorn', 'sandwiches', 'paani', 'pani', 'chicken', 'fish', 'mutton', 'prawns', 'pakode', 'pakoda', 'vada', 'sharab', 'namkeen', 'mithai'],
+  groceries: ['grocery', 'groceries', 'vegetables', 'sabzi', 'fruits', 'milk', 'blinkit', 'zepto', 'instamart', 'bigbasket', 'dmart', 'ration', 'eggs', 'bread', 'atta', 'rice', 'doodh', 'dahi', 'phal', 'sabziyan'],
+  travel: ['uber', 'ola', 'cab', 'taxi', 'auto', 'rapido', 'metro', 'bus', 'train', 'flight', 'flights', 'ticket', 'tickets', 'irctc', 'toll', 'parking', 'trip', 'travel', 'hotel', 'stay', 'airbnb', 'hostel', 'oyo', 'villa', 'resort', 'homestay', 'scooter', 'scooty', 'bike', 'ferry', 'boat', 'cruise', 'locker', 'rickshaw', 'visa', 'kamra', 'kamre', 'naav'],
   fuel: ['petrol', 'diesel', 'fuel', 'gas', 'cng', 'ev', 'charging', 'puncture'],
-  home: ['rent', 'maid', 'cook', 'electricity', 'water', 'wifi', 'internet', 'broadband', 'maintenance', 'society', 'cylinder', 'lpg', 'repair', 'plumber', 'furniture', 'cleaning'],
-  fun: ['movie', 'movies', 'netflix', 'prime', 'hotstar', 'spotify', 'concert', 'game', 'games', 'bowling', 'club', 'pub', 'show', 'pvr', 'inox', 'subscription', 'ott', 'casino', 'parasailing', 'scuba', 'snorkelling', 'snorkeling', 'jetski', 'kayaking', 'rafting', 'trekking', 'safari', 'paragliding', 'spa', 'massage', 'museum', 'fort', 'hookah', 'sheesha', 'cigarettes', 'cigarette', 'sutta', 'dj'],
-  shopping: ['shopping', 'clothes', 'shoes', 'amazon', 'flipkart', 'myntra', 'gift', 'gifts', 'decor', 'electronics', 'meesho', 'ajio', 'sunscreen', 'towel', 'towels', 'hat', 'chappal', 'slippers', 'souvenir', 'souvenirs', 'balloons', 'flowers', 'helmet'],
-  health: ['medicine', 'medicines', 'doctor', 'hospital', 'pharmacy', 'gym', 'chemist', 'test', 'lab'],
+  home: ['rent', 'bijli', 'maid', 'cook', 'electricity', 'water', 'wifi', 'internet', 'broadband', 'maintenance', 'society', 'cylinder', 'lpg', 'repair', 'plumber', 'furniture', 'cleaning'],
+  fun: ['movie', 'movies', 'netflix', 'prime', 'hotstar', 'spotify', 'concert', 'game', 'games', 'bowling', 'club', 'pub', 'show', 'pvr', 'inox', 'subscription', 'ott', 'casino', 'parasailing', 'scuba', 'snorkelling', 'snorkeling', 'jetski', 'kayaking', 'rafting', 'trekking', 'safari', 'paragliding', 'spa', 'massage', 'museum', 'fort', 'hookah', 'sheesha', 'cigarettes', 'cigarette', 'sutta', 'dj', 'film', 'filmein', 'filmon'],
+  shopping: ['shopping', 'clothes', 'shoes', 'amazon', 'flipkart', 'myntra', 'gift', 'gifts', 'decor', 'electronics', 'meesho', 'ajio', 'sunscreen', 'towel', 'towels', 'hat', 'chappal', 'slippers', 'souvenir', 'souvenirs', 'balloons', 'flowers', 'helmet', 'kapde', 'kapdon', 'joote', 'jooton', 'khilone', 'khilona'],
+  health: ['medicine', 'medicines', 'doctor', 'hospital', 'pharmacy', 'gym', 'chemist', 'test', 'lab', 'dawai', 'dawa', 'dawaiyan', 'dawaiyon'],
 };
 const CAT_OF = Object.fromEntries(Object.entries(CATEGORIES).flatMap(([c, ws]) => ws.map((w) => [w, c])));
 
@@ -321,6 +324,7 @@ const worth = (n) => (n in ONES ? ONES[n] : +n), size = (w) => MULT[w.toLowerCas
 export function plainSpeech(text) {
   return String(text)
     .replace(/(^|[\s,.])(?:u+m+|u+h+|hm+|okay|ok)(?=[\s,.])[\s,]*/giu, '$1')
+    .replace(rx(`\\bhalf\\s+an?\\s+${BIG}`, 'giu'), (m, b) => String(size(b) / 2))
     .replace(rx(`\\b${COUNT}\\s+and\\s+(?:a\\s+)?half\\s+${BIG}`, 'giu'), (m, n, b) => String((worth(n.toLowerCase()) + 0.5) * size(b)))
     .replace(rx(`\\b${COUNT}\\s+point\\s+${COUNT}\\s+${BIG}`, 'giu'), (m, n, d, b) => String(Math.round(+`${worth(n.toLowerCase())}.${worth(d.toLowerCase())}` * size(b))))
     .replace(/\blast\s+night\b/giu, 'yesterday')
@@ -398,6 +402,8 @@ function plainPeople(text, people) {
     .replace(re('#P\\s+(?:skipped(?:\\s+(?:it|this|that))?|missed(?:\\s+(?:it|this|that))|(?:did\\s*n[o’\']?t|didnt|did\\s+not)\\s+(?:come|join)|(?:was\\s*n[’\']?t|was\\s+not)\\s+(?:there|with\\s+us|hungry))\\b'), ', except $1,')
     .replace(re('#P[’\']s\\s+treat\\b'), (m, a) => { treat = a; return ''; })
     .replace(re('#P\\s+treated\\s+(?:us|everyone|everybody|all)(?:\\s+(?:to|with|for))?\\b'), (m, a) => { treat = a; return ''; });
+  text = text.replace(/\bhanded(?:\s+over)?\b/gi, 'gave').replace(/\s+for\s+now\b|\s+as\s+(?:a\s+|an\s+)?(?:part(?:ial)?|advance)\s+payment\b|\s+towards?\s+(?:what\s+\S+\s+owes?|(?:his|her|my|the|their)\s+(?:share|dues?|debt))\b/gi, '')
+    .replace(re('\\b(?:part\\s+|partial\\s+)?payment\\s+(?:of\\s+)?#N\\s+from\\s+#P'), 'received $1 from $2');
   text = text.replace(re('\\bhalf\\s+(?:of\\s+)?(?:the\\s+)?#N\\s+(.*?)\\s+(?:is|was)\\s+on\\s+#P'), (m, n, what, p) => `${what} ${num(n)}, ${p} had ${num(n) / 2}`);
   if (!/\b(?:spent|spend|bought|put|kharch\p{L}*)\b/iu.test(text)) text = text.replace(re('\\bon\\s+#P(?=\\s*(?:₹?\\d|$))'), (m, a) => { treat = a; return ''; });
   const I = '(?:i|me)', people1 = [...new Set([...text.matchAll(re('#P'))].map((m) => m[1].toLowerCase()))];
@@ -842,10 +848,17 @@ export function parseExpense(text, ctx) {
   const splitExplicit = !!(equal || ratio || pcts.length || exacts.length || ways || only);
   return finish({ desc: descOverride ? cap1(descOverride) : descFrom(descToks.some((t) => CAT_OF[t.v]) ? descToks.filter((t) => !GOT.has(t.v)) : descToks), amount: total, paid, split, meta: { payers: [...new Set(payers.map((p) => p.id))].filter((id) => id !== '*'), payer: payerExplicit, people: peopleExplicit, split: splitExplicit } });
 
+  // Who gave and who got it are both said: "Priya paid Deepak 2500", "Deepak gave 500 to me", "maine Deepak ko 3000 diye".
+  function handed() {
+    const w = (i, ...v) => T[i]?.t === 'w' && v.includes(T[i].v), is = (i) => T[i]?.t === 'p' && T[i].v !== '*';
+    const last = T.length - 1, gives = T.findIndex((t, i) => i && is(i - 1) && w(i, 'gave', 'paid'));
+    if (gives > 0) return (is(gives + 1) && T[gives + 1].v !== T[gives - 1].v) || (T[gives + 1]?.t === 'num' && w(gives + 2, 'to') && is(gives + 3));
+    return w(last, 'diye', 'diya', 'di') && T.some((t, i) => is(i) && w(i + 1, 'ko')) && T.some((t, i) => is(i) && (w(i + 1, 'ne') || t.src === 'maine'));
+  }
   // One amount, two people and nothing else said: money going back, not something bought.
   function payback() {
     const back = T.some((t) => t.t === 'w' && BACK.has(t.v)), moved = !back && (toksSaid.some((v) => MOVED.has(v)) || /\bgave\s+me\b|\bmujhe\b.*\bdiy[ae]\b/.test(toksSaid.join(' ')));
-    if (!(back || moved) || T.filter((t) => t.t === 'num').length !== 1 || T.some((t) => t.t === 'pct' || t.t === 'ratio')) return null;
+    if (!(back || moved || handed()) || T.filter((t) => t.t === 'num').length !== 1 || T.some((t) => t.t === 'pct' || t.t === 'ratio')) return null;
     const words = T.filter((t) => t.t === 'w');
     if (words.some((t) => !BACK.has(t.v) && !BACK_FILL.has(t.v) && !STOP.has(t.v) && !PAY.has(t.v) && !WITH.has(t.v) && !DAYS.includes(t.v) && !MOVED.has(t.v) && !MOVED_FILL.has(t.v) && !PRON.has(t.v))) return null;
     const at = T.map((t, i) => ({ ...t, i })).filter((t) => t.t === 'p'), others = [...new Set(at.map((t) => t.v))].filter((id) => id !== me);
@@ -866,8 +879,10 @@ export function parseExpense(text, ctx) {
     const amt = Math.round(T.find((t) => t.t === 'num').v * 100);
     return { kind: 'settle', desc: 'Settlement', amount: amt, paid: { [from]: amt }, split: { mode: 'exact', parts: { [other(from)]: amt } } };
   }
+  // Hindi words change their ending before ka, ke and pe; as a name they read better in their own form.
   function descFrom(ts) {
-    const words = ts.filter((t) => t.t === 'w' && !STOP.has(t.v) && !VERB_END.has(t.v) && !OVERRIDE.has(t.v) && !ADD.has(t.v) && !REMOVE.has(t.v) && t.v !== 'bhi' && !RENAME.has(t.v) && !WAYS.has(t.v) && !CONSUME.has(t.v) && !PRON.has(t.v) && !PAY.has(t.v) && !SPLIT.has(t.v) && !WITH.has(t.v) && !FOR.has(t.v) && !EQUAL.has(t.v) && !DAYS.includes(t.v) && t.v !== 'kal').map((t) => t.v);
+    const words = ts.filter((t) => t.t === 'w' && !STOP.has(t.v) && !VERB_END.has(t.v) && !OVERRIDE.has(t.v) && !ADD.has(t.v) && !REMOVE.has(t.v) && t.v !== 'bhi' && !RENAME.has(t.v) && !WAYS.has(t.v) && !CONSUME.has(t.v) && !PRON.has(t.v) && !PAY.has(t.v) && !SPLIT.has(t.v) && !WITH.has(t.v) && !FOR.has(t.v) && !EQUAL.has(t.v) && !DAYS.includes(t.v) && t.v !== 'kal').map((t) => OWN_FORM[t.v] || t.v), named = words.filter((w) => !SPENT.has(w));
+    if (named.length) words.splice(0, words.length, ...named);
     return words.length ? cap1(words.join(' ')) : '';
   }
   // Each person exactly as the words were heard, so a misheard name can be fixed at the source.

@@ -2,6 +2,7 @@
 //   PLAYWRIGHT_CORE=... node tests/ui/random.mjs [runs] [taps per run] [first seed]
 // The same seed gives the same taps. After each tap: no page error, no "NaN" or "undefined" on
 // screen, a page that is not empty, and in every expense what was paid and owed adds up.
+//   BACK=1: Priya and Deepak start as removed from the group; lists each tap that brought one back.
 //   PHONES=2: two admins tap in one shared group; after the last sync both must hold the same.
 import http from 'node:http';
 import { readFile } from 'node:fs/promises';
@@ -29,7 +30,8 @@ const state = {
   expenses: { e1: exp('e1', 'Hotel', 1200000, 'rah1', 0), e2: exp('e2', 'Dinner', 240000, 'me1', 1), e3: exp('e3', 'Cab', 60000, 'pri1', 2) },
 };
 
-const TWO = process.env.PHONES === '2';
+const TWO = process.env.PHONES === '2', BACK = !!process.env.BACK;
+if (BACK) Object.assign(state.groups.g1, { removed: ['pri1', 'dee1'], metaAt: T0 });
 if (TWO) state.groups.g1.live = { key: 'k'.repeat(24), map: {}, admin: true };
 
 /** One step in the page; says what it did. */
@@ -66,11 +68,12 @@ const check = () => {
   return bad;
 };
 
-/** What a phone holds of the shared group, as lines to compare. */
+/** What a phone holds of the shared group, as lines to compare. Not the names of the two owners: a
+ * friend's edit never changes the name on your own phone (sync.js), so those may differ. */
 const holds = () => {
   const s = JSON.parse(localStorage.getItem('hisaab:v1')), g = s.groups.g1; if (!g || g.deleted || !g.live?.key) return null;
   const o = (x) => Object.entries(x || {}).filter((e) => e[1]).sort().map((e) => e.join('=')).join(','), out = new Set(g.removed || []);
-  return ['name ' + g.name, 'cur ' + (g.cur || ''), 'budget ' + (g.budget || 0), ...g.members.filter((m) => !out.has(m)).map((m) => 'member ' + (s.people[m]?.name || '? ' + m)),
+  return ['name ' + g.name, 'cur ' + (g.cur || ''), 'budget ' + (g.budget || 0), ...g.members.filter((m) => !out.has(m)).map((m) => `member ${m} ` + (['me1', 'rah1'].includes(m) ? '' : s.people[m]?.name || '?')),
     ...Object.values(s.expenses).filter((e) => e.gid === 'g1' && !e.deleted).map((e) => `${e.id} ${e.kind} ${e.desc} ${e.amount} ${e.category} ${e.date} paid ${o(e.paid)} owed ${o(e.owed)}`),
     ...Object.values(s.comments || {}).filter((c) => c.gid === 'g1' && !c.deleted).map((c) => `note ${c.id} ${c.text}`)].sort();
 };
@@ -82,11 +85,11 @@ const sameOnBoth = async (phones) => {
   return only.length ? ['phones differ\n     ' + only.join('\n     ')] : [];
 };
 
-const browser = await chromium.launch({ channel: 'chrome', headless: true }), found = new Map(), pages = new Map(), acts = new Map(); let saved = 0, compared = 0;
+const browser = await chromium.launch({ channel: 'chrome', headless: true, args: ['--host-resolver-rules=MAP *.workers.dev ~NOTFOUND'] }), found = new Map(), pages = new Map(), acts = new Map(); let saved = 0, compared = 0;
 for (let run = first; run < first + runs; run++) {
   const server = { data: null }, phones = [];
   for (const me of TWO ? ['me1', 'rah1'] : ['me1']) {
-    const ctx = await browser.newContext({ viewport: { width: 390, height: 844 }, serviceWorkers: 'block' }), page = await ctx.newPage(), errs = [];
+    const ctx = await browser.newContext({ viewport: { width: 390, height: 844 }, serviceWorkers: 'block', reducedMotion: 'reduce' }), page = await ctx.newPage(), errs = [];
     await ctx.route((u) => !u.href.startsWith(base), async (r) => {
       if (!TWO || !/\/g\/g1$/.test(new URL(r.request().url()).pathname) || r.request().method() !== 'POST') return r.abort();
       const b = r.request().postDataJSON(); if (b.data) server.data = mergeGroup(server.data, cleanGroup(b.data));
@@ -94,13 +97,17 @@ for (let run = first; run < first + runs; run++) {
     });
     page.on('pageerror', (e) => errs.push('error: ' + e.message.slice(0, 160) + ' ' + (e.stack?.match(/js\/[\w-]+\.js:\d+/)?.[0] || '')));
     page.on('dialog', (d) => d.dismiss().catch(() => {}));
-    await page.clock.install();
+    await page.clock.install({ time: Date.now() }); await page.clock.pauseAt(Date.now() + 1000);
+    await page.addInitScript(() => { // the same "random" ids and no animation, so a seed can be played again
+      delete Document.prototype.startViewTransition; let r = 7; Math.random = () => ((r = Math.imul(r, 48271) >>> 0) % 1e6) / 1e6;
+      Crypto.prototype.getRandomValues = (a) => { for (let i = 0; i < a.length; i++) a[i] = Math.random() * 256; return a; };
+    });
     await page.addInitScript((s) => { window.open = () => null; window.print = () => {}; navigator.share = async () => {}; if (!localStorage.getItem('hisaab:v1')) localStorage.setItem('hisaab:v1', s); }, JSON.stringify({ ...state, me }));
     await page.goto(base); await page.waitForSelector('#nav a');
     await page.evaluate(() => { history.replaceState('first', ''); history.pushState(null, ''); });
     phones.push({ ctx, page, errs, did: [] });
   }
-  const note = (bad, { page, did }, i) => { for (const b of bad) { const key = b.split('\n')[0].replace(/\d+/g, '#'); if (!found.has(key) || process.env.ALL) found.set(process.env.ALL ? key + run : key, `${b}\n     seed ${run}, tap ${i + 1}, at ${page.url().split('#')[1]}\n     ${did.slice(-4).join('  >  ')}`); } };
+  const note = (bad, { page, did }, i) => { for (const b of bad) { const key = b.split('\n')[0].replace(/\d+/g, '#'); if (!found.has(key) || process.env.ALL) found.set(process.env.ALL ? key + run : key, `${b}\n     seed ${run}, tap ${i + 1}, at ${page.url().split('#')[1]}\n     ${did.slice(-8).join('  >  ')}`); } };
   for (let i = 0; i < taps; i++) {
     const ph = phones[i % phones.length], { page, errs, did } = ph;
     try { did.push(await page.evaluate(step, [run * 100003 + i * 7919, TWO])); await page.clock.runFor(700); } catch (e) { if (!/context was destroyed|navigat/i.test(e.message)) errs.push('stuck: ' + e.message.split('\n')[0]); await page.waitForSelector('#nav', { timeout: 5000 }).catch(() => {}); }
@@ -108,6 +115,11 @@ for (let run = first; run < first + runs; run++) {
     const what = did[did.length - 1]?.match(/^tap ([\w-]+) /)?.[1]; if (what) acts.set(what, (acts.get(what) || 0) + 1);
     let seen = await page.evaluate(check).catch(() => []);
     if (seen.includes('empty page')) { await page.waitForTimeout(1500); await page.clock.runFor(700).catch(() => {}); seen = await page.evaluate(check).catch(() => []); } // it may be reloading
+    if (BACK) {
+      const out = await page.evaluate(() => JSON.parse(localStorage.getItem('hisaab:v1')).groups?.g1?.removed || []).catch(() => ph.out || []);
+      for (const id of (ph.out || ['pri1', 'dee1']).filter((x) => !out.includes(x))) seen.push(`${names[id] || id} is back in the group after: ${did[did.length - 1]}`);
+      ph.out = out;
+    }
     note([...errs.splice(0), ...seen], ph, i);
   }
   if (TWO) { const r = await sameOnBoth(phones); if (r) { compared++; note(r, phones[0], taps - 1); } }

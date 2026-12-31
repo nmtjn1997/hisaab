@@ -57,6 +57,13 @@ t('friends named in Hindi script are found, without asking', () => {
   assert.deepEqual(list.filter(([h, e]) => { const d = parseExpense(`${h} ने खाना 500 दिया`, c); return Object.keys(d.paid).join() !== e || !sameSound(d.heard.find((x) => x.id === e).word, e); }), []);
   for (const [a, b] of ['Karan Kiran', 'Manish Manisha', 'Ankit Ankita', 'Neha Nehal', 'Deepak Deepa', 'Riya Rima'].map((x) => x.split(' '))) assert.equal(sameSound(a, b), false, a);
 });
+t('an expense said in Hindi gets a clean name and its category', () => {
+  const wrong = [];
+  for (const l of readFileSync(new URL('./names.txt', import.meta.url), 'utf8').split('\n').filter((x) => x && x[0] !== '#')) {
+    const [said, name, cat] = l.split('|').map((x) => x.trim()), d = P(said); if (d.desc !== name || d.category !== cat) wrong.push(`${said}: ${d.desc}, ${d.category}`);
+  }
+  assert.deepEqual(wrong, []);
+});
 t('money going back is told from an expense, and goes the right way', () => {
   const name = { me: 'me', rah: 'Rahul', pri: 'Priya', dee: 'Deepak' }, wrong = [];
   for (const l of readFileSync(new URL('./paybacks.txt', import.meta.url), 'utf8').split('\n').filter((x) => x && x[0] !== '#')) {
@@ -784,6 +791,27 @@ t('account: what two phones changed in one group before they met is all kept, wh
   const D = structuredClone(A); Object.assign(D.groups.g, { deleted: true, updatedAt: 50 }); assert.equal(mergeState(structuredClone(A), D).groups.g.deleted, true); assert.equal(mergeState(D, A).groups.g.deleted, true);
 });
 const mergeGroupT = await import('../js/merge.js');
+t('merge: a bill file taken off stays off, also after an old phone sends it back', () => {
+  const e = (o) => cleanGroup({ name: 'T', nameAt: 1, members: ['a'], people: {}, expenses: { e1: { id: 'e1', amount: 100, by: 'a', createdAt: 1, updatedAt: 5, receiptId: 'photo1', ...o } } });
+  const off = mergeGroupT.mergeGroup(e({}), e({ updatedAt: 6, receiptId: undefined, picOff: 'photo1' }));
+  assert.deepEqual([off.expenses.e1.receiptId, off.expenses.e1.picOff], [undefined, 'photo1']);
+  // The admin takes files off without a new version time: the copy that knows wins the tie, both ways round.
+  const drop = e({ receiptId: undefined, picOff: 'photo1' });
+  for (const [x, y] of [[e({}), drop], [drop, e({})]]) assert.equal(mergeGroupT.mergeGroup(x, y).expenses.e1.receiptId, undefined);
+  // An older app edits the amount: it sends the file id and not the mark.
+  const old = mergeGroupT.mergeGroup(off, mergeGroupT.carry(off, e({ updatedAt: 9, amount: 200 }))).expenses.e1;
+  assert.deepEqual([old.amount, old.receiptId, old.picOff], [200, undefined, 'photo1']);
+  // A new file after that is kept.
+  assert.equal(mergeGroupT.mergeGroup(off, e({ updatedAt: 9, receiptId: 'photo2', picOff: 'photo1' })).expenses.e1.receiptId, 'photo2');
+});
+t('merge: the group setting to save bill files travels, and an older phone cannot reset it', () => {
+  const g = (meta) => cleanGroup({ name: 'T', nameAt: 1, members: ['a'], people: {}, expenses: {}, meta });
+  const off = g({ at: 5, files: false });
+  assert.equal(off.meta.files, false);
+  assert.equal('files' in g({ at: 5 }).meta, false);
+  assert.equal(mergeGroupT.mergeGroup(off, g({ at: 9, budget: 100 })).meta.files, false);
+  assert.equal(mergeGroupT.mergeGroup(off, g({ at: 9, files: true })).meta.files, true);
+});
 t('groups: a phone on the version before can remove someone who was added back, and its old list brings nobody back', () => {
   const G = (meta) => mergeGroupT.cleanGroup({ name: 'G', members: ['a', 'b', 'c'], people: {}, expenses: {}, meta }), out = (a, b) => mergeGroupT.mergeGroup(G(a), G(b)).meta.removed;
   const here = { removed: [], gone: { b: -50 }, at: 50 };

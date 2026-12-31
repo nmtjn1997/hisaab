@@ -59,3 +59,59 @@ dinner 900 cash diya Priya ne | expense
 got 3 tickets 900 from Rahul | expense
 Rahul gave me a lift petrol 200 | expense
 Priya ko cake ke liye 400 diye | expense
+# part payments, and money handed to one person that is still an expense
+Deepak gave me 50000 for now | Deepak > me 50000
+Deepak gave me 50k for now | Deepak > me 50000
+received 1 lakh from Deepak | Deepak > me 100000
+got 20 thousand from Deepak | Deepak > me 20000
+Deepak paid me 20000 as part payment | Deepak > me 20000
+part payment of 20000 from Deepak | Deepak > me 20000
+Deepak gave 50000 to me | Deepak > me 50000
+Deepak returned 5000 | Deepak > me 5000
+Deepak sent me 15000 on GPay | Deepak > me 15000
+Deepak transferred 25000 to me | Deepak > me 25000
+Deepak ne mujhe 50000 diye | Deepak > me 50000
+Deepak se 20000 mile | Deepak > me 20000
+I gave Deepak 3000 | me > Deepak 3000
+I paid Deepak 3000 towards what I owe | me > Deepak 3000
+maine Deepak ko 3000 diye | me > Deepak 3000
+sent 3000 to Deepak | me > Deepak 3000
+Priya gave Deepak 2500 | Priya > Deepak 2500
+Priya paid Deepak 2500 back | Priya > Deepak 2500
+Priya ne Deepak ko 2500 diye | Priya > Deepak 2500
+Deepak settled 10000 with me | Deepak > me 10000
+Deepak cleared 10000 | Deepak > me 10000
+Deepak gave me half a lakh | Deepak > me 50000
+advance 10000 received from Deepak | Deepak > me 10000
+Deepak paid 5000 for dinner | expense
+Deepak gave 500 to the driver | expense
+gave 2000 advance for hotel | expense
+Deepak transferred 9000 for the villa | expense
+got snacks for 300 from the shop | expense
+Priya gave 1000 for petrol | expense
+Rahul handed me 4000 | Rahul > me 4000
+Priya paid me 12000 for now | Priya > me 12000
+I gave Priya 800 in cash | me > Priya 800
+I handed 1500 to Rahul | me > Rahul 1500
+Rahul gave Priya 600 | Rahul > Priya 600
+Deepak paid 7000 to Priya | Deepak > Priya 7000
+Priya ne Rahul ko 900 diye | Priya > Rahul 900
+Deepak ne mujhe 30 hazaar diye | Deepak > me 30000
+maine Priya ko 2 hazaar de diye | me > Priya 2000
+Rahul paid me 5000 towards his share | Rahul > me 5000
+part payment of 8000 from Priya | Priya > me 8000
+Deepak gave me one and a half lakh | Deepak > me 150000
+Priya gave me an advance of 3000 | Priya > me 3000
+दीपक ने मुझे 50000 दिए | Deepak > me 50000
+मैंने दीपक को 3000 दिए | me > Deepak 3000
+Rahul gave Priya a gift 600 | expense
+Deepak paid Rahul's cab 700 | expense
+I paid Priya's hotel 4000 | expense
+Rahul paid 900 to the waiter | expense
+Deepak ne guide ko 1200 diye | expense
+maine dukaan wale ko 350 diye | expense
+Priya paid 2000 advance for scooter | expense
+lunch 700 Rahul ne diya | expense
+Priya gave 400 and Rahul gave 600 for dinner | expense
+I paid for Deepak 500 | expense
+Deepak paid for me 500 | expense

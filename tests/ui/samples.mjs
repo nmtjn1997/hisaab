@@ -9,3 +9,5 @@ export const hotel = (d1, d2) => `${css}<h1>Sea Breeze Beach Resort</h1><p>Calan
 <p>Check-in: ${d1}</p><p>Check-out: ${d2}</p>
 <table>${rows(['Room Rent', '96,000.00'], ['Restaurant', '4,250.00'], ['Sub Total', '1,00,250.00'], ['CGST', '9,022.50'], ['SGST', '9,022.50'], ['Grand Total', '1,18,295.00'])}</table>`;
 export const dinner = `${css}<h1>Spice Garden</h1><p>Bill No 221</p><table>${rows(['Paneer Tikka', '320.00'], ['Dal Makhani', '280.00'], ['Garlic Naan', '200.00'], ['CGST', '20.00'], ['SGST', '20.00'], ['Grand Total', '840.00'])}</table>`;
+// Two pages: the dinner bill, then its card slip.
+export const twoPages = `${dinner}<div style="break-before:page"><h1>Card slip</h1><p>Approved 445566</p></div>`;

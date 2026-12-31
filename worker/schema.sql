@@ -13,3 +13,5 @@ CREATE INDEX IF NOT EXISTS push_subs_due ON push_subs (nudge_at);
 -- Messages waiting for a phone to fetch after it is woken by an empty push.
 CREATE TABLE IF NOT EXISTS push_inbox (sub TEXT NOT NULL, ts INTEGER NOT NULL, tag TEXT, title TEXT, body TEXT, url TEXT);
 CREATE INDEX IF NOT EXISTS push_inbox_sub ON push_inbox (sub);
+-- Space used by each live group's bill files. gid = the same one-way hash as in syncs.
+CREATE TABLE IF NOT EXISTS files (gid TEXT PRIMARY KEY, oid TEXT NOT NULL, n INTEGER, bytes INTEGER, at INTEGER);

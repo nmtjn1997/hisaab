@@ -19,11 +19,36 @@ let token = localStorage.getItem('hisaab:admin') || '';
 let days = +(localStorage.getItem('hisaab:admin:days') || 30);
 let logKind = 'errors', auto = true, timer = null;
 
-async function get(path) {
-  const r = await fetch(API + path, { headers: { Authorization: 'Bearer ' + token } });
+async function get(path, body) {
+  const r = await fetch(API + path, { headers: { Authorization: 'Bearer ' + token, ...(body ? { 'Content-Type': 'application/json' } : {}) }, ...(body ? { method: 'POST', body: JSON.stringify(body) } : {}) });
   if (r.status === 401) { token = ''; localStorage.removeItem('hisaab:admin'); throw new Error('unauthorized'); }
   if (!r.ok) throw new Error('HTTP ' + r.status);
   return r.json();
+}
+
+const size = (b) => (b >= 1e6 ? `${(b / 1e6).toFixed(1)} MB` : `${Math.max(1, Math.round(b / 1e3))} KB`);
+// The server knows groups only by a one-way hash. Groups that are on this phone get their name, worked out here and sent nowhere.
+async function myGroups() {
+  const out = {};
+  try {
+    const gs = Object.values(JSON.parse(localStorage.getItem('hisaab:v1'))?.groups || {}).filter((g) => g.live?.key);
+    for (const g of gs) { const h = new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode('g:' + g.id))); out[[...h].map((x) => x.toString(16).padStart(2, '0')).join('').slice(0, 12)] = g.name; }
+  } catch {}
+  return out;
+}
+function askDelete(f, name) {
+  const d = document.createElement('dialog');
+  d.className = 'card'; d.style.cssText = 'max-width:420px;margin:auto;color:inherit;padding:20px';
+  d.innerHTML = `<h2 style="margin:0 0 8px">Delete the files of ${esc(name || f.gid)}?</h2><p class="muted small">${num(f.n)} file${f.n === 1 ? '' : 's'}, ${size(f.bytes)}. They go away for everyone in the group, on their phones too. Expenses and amounts stay. This cannot be undone.</p><p class="small neg" data-err></p>
+    <div style="display:flex;gap:8px;justify-content:flex-end"><button class="btn sm" data-no>Cancel</button><button class="btn sm danger" data-yes>Delete files</button></div>`;
+  document.body.append(d);
+  d.onclose = () => d.remove();
+  $('[data-no]', d).onclick = () => d.close();
+  $('[data-yes]', d).onclick = async (e) => {
+    e.target.disabled = true; e.target.textContent = 'Deleting…';
+    try { await get('/admin/files/delete', { gid: f.gid }); d.close(); load(); } catch (x) { $('[data-err]', d).textContent = 'Not deleted: ' + x.message; e.target.disabled = false; e.target.textContent = 'Delete files'; }
+  };
+  d.showModal();
 }
 
 const dayList = (n) => { const out = []; for (let i = n - 1; i >= 0; i--) out.push(new Date(Date.now() - i * 864e5).toISOString().slice(0, 10)); return out; };
@@ -125,7 +150,7 @@ async function load() {
   clearInterval(timer);
   let d;
   try { d = await get(`/admin/stats?days=${days}`); } catch (e) { return login(e.message === 'unauthorized' ? 'That token was not accepted.' : 'Could not reach the server: ' + e.message); }
-  const labels = dayList(days);
+  const labels = dayList(days), names = await myGroups(), files = d.files || [];
   const byDay = (arr, key) => { const m = Object.fromEntries((arr || []).map((r) => [r.day, +r[key] || 0])); return labels.map((l) => m[l] || 0); };
   const k = d.kpi || {}, s = d.syncKpi || {};
   const featureSeries = SERIES.map(([type, name, color]) => ({ name, color, values: labels.map((l) => +(d.daily.find((r) => r.day === l && r.type === type)?.n || 0)) }));
@@ -153,6 +178,7 @@ async function load() {
       <section class="panel"><h2>Versions & sources</h2><div class="sub">App versions in use, and sites that sent people</div>${table(d.versions, [{ h: 'Version', k: 'version', cls: 'mono' }, { h: 'Users', k: 'users', bar: 1, f: num }])}<div style="height:12px"></div>${table(d.refs, [{ h: 'Came from', k: 'ref' }, { h: 'Users', k: 'users', bar: 1, f: num }], 'No referrers yet (direct opens and WhatsApp links show none)')}</section>
     </div>
     <section class="panel" style="margin-top:14px"><h2>Live groups</h2><div class="sub">Hashed ids only. Sizes and counts, never names or amounts.</div>${table(d.groups, [{ h: 'Group', k: 'gid', cls: 'mono' }, { h: 'Last sync', k: 'last', f: ago }, { h: 'People', k: 'members', n: 1 }, { h: 'Expenses', k: 'expenses', n: 1 }, { h: 'Syncs', k: 'syncs', n: 1, f: num }, { h: 'Writes', k: 'writes', n: 1, f: num }, { h: 'Size', k: 'bytes', n: 1, f: (v) => `${((+v || 0) / 1024).toFixed(1)} KB` }])}</section>
+    <section class="panel" style="margin-top:14px"><h2>Bill files</h2><div class="sub">${files.length ? `${size(files.reduce((s, f) => s + f.bytes, 0))} in ${files.length} group${files.length === 1 ? '' : 's'}. ` : ''}Names show only for groups on this device. A group appears here after its next sync.</div>${table(files, [{ h: 'Group', k: 'gid', f: (v) => (names[v] ? `${esc(names[v])} <span class="mono faint small">${esc(v)}</span>` : `<span class="mono">${esc(v)}</span>`) }, { h: 'Files', k: 'n', n: 1, f: num }, { h: 'Space', k: 'bytes', bar: 1, f: size }, { h: 'Changed', k: 'at', f: ago }, { h: '', k: 'gid', n: 1, f: (v) => `<button class="btn sm danger" data-files="${esc(v)}">Delete files</button>` }], 'No bill files kept')}</section>
     <section class="panel" style="margin-top:14px"><div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap"><h2 style="flex:1">Logs</h2>
       <nav class="seg">${[['errors', 'Crashes'], ['events', 'Events'], ['syncs', 'Syncs']].map(([k_, l]) => `<button data-log="${k_}" aria-selected="${logKind === k_}">${l}</button>`).join('')}</nav>
       <label class="small muted" style="display:flex;gap:6px;align-items:center"><input type="checkbox" id="auto" ${auto ? 'checked' : ''}> Live (every 30s)</label></div>
@@ -167,6 +193,7 @@ async function load() {
 
   document.querySelectorAll('[data-days]').forEach((b) => (b.onclick = () => { days = +b.dataset.days; localStorage.setItem('hisaab:admin:days', days); load(); }));
   document.querySelectorAll('[data-log]').forEach((b) => (b.onclick = () => { logKind = b.dataset.log; document.querySelectorAll('[data-log]').forEach((x) => x.setAttribute('aria-selected', x === b)); loadLogs(); }));
+  document.querySelectorAll('[data-files]').forEach((b) => (b.onclick = () => askDelete(files.find((f) => f.gid === b.dataset.files), names[b.dataset.files])));
   $('#refresh').onclick = load;
   $('#logout').onclick = () => { localStorage.removeItem('hisaab:admin'); token = ''; login(); };
   $('#auto').onchange = (e) => { auto = e.target.checked; };

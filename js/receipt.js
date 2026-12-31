@@ -97,7 +97,27 @@ export function pdfLines(items) {
   return rows.sort((a, b) => b.y - a.y).map((r) => r.w.sort((a, b) => a[0] - b[0]).map((w) => w[1].trim()).join(' ')).join('\n');
 }
 export const isPdf = (f) => f.type === 'application/pdf' || /\.pdf$/i.test(f.name || '');
-/** First pages of a PDF as text, plus page 1 as a picture. A scanned PDF has no text: read the picture. */
+export const KEEP_PAGES = 10;
+/** All pages under each other in one picture, small enough to share with the group. */
+async function allPages(doc, first) {
+  const pages = [];
+  for (let i = 1; i <= Math.min(KEEP_PAGES, doc.numPages); i++) pages.push(await doc.getPage(i));
+  const w = (p) => p.getViewport({ scale: 1 }).width, h = (p) => p.getViewport({ scale: 1 }).height;
+  const wide = Math.max(...pages.map(w)), tall = pages.reduce((s, p) => s + (h(p) * wide) / w(p), 0);
+  const k = Math.min(1130 / wide, 8000 / tall, Math.sqrt(8e6 / (wide * tall)));
+  const c = document.createElement('canvas'), g = c.getContext('2d');
+  c.width = Math.round(wide * k); c.height = Math.round(tall * k);
+  let y = 0;
+  for (const p of pages) {
+    const viewport = p.getViewport({ scale: (wide * k) / w(p), offsetY: y });
+    g.fillStyle = '#fff'; g.fillRect(0, y, c.width, viewport.height);
+    await p.render({ canvasContext: g, viewport, background: 'transparent' }).promise;
+    y += viewport.height;
+  }
+  for (const q of [0.8, 0.6, 0.4]) { const b = await new Promise((r) => c.toBlob(r, 'image/jpeg', q)); if (b && b.size < 1.4e6) return b; }
+  return first;
+}
+/** First pages of a PDF as text, plus its pages as one picture. A scanned PDF has no text: read the picture of page 1. */
 async function readPdf(file, onProgress) {
   const lib = await loadPdf();
   onProgress?.(0.2);
@@ -116,7 +136,7 @@ async function readPdf(file, onProgress) {
     let text = '';
     for (let i = 1; i <= Math.min(4, doc.numPages); i++) text += pdfLines((await (await doc.getPage(i)).getTextContent()).items) + '\n';
     if (text.replace(/\s/g, '').length < 40) text = await ocr(image, onProgress);
-    return { text, image };
+    return { text, image: doc.numPages > 1 ? await allPages(doc, image) : image, pages: doc.numPages };
   } finally { doc.destroy(); }
 }
 /** Any bill file to {text, image}: photo, screenshot or PDF. onImage gets the picture before reading starts. */

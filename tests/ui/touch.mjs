@@ -1,0 +1,110 @@
+// Finger gestures at phone size: swiping rows, holding the plus button, menus.
+//   PLAYWRIGHT_CORE=... node tests/ui/touch.mjs [chromium|webkit]
+// Chromium gets real touch input, so scrolling and swiping compete as on a phone. WebKit's driver
+// can only tap, so there the finger's moves are pointer events; tests marked `real` are skipped.
+import http from 'node:http';
+import path from 'node:path';
+import assert from 'node:assert/strict';
+import { readFile } from 'node:fs/promises';
+import { createRequire } from 'node:module';
+const engine = process.argv[2] || 'chromium', real = engine === 'chromium', SHOT = process.env.SHOT;
+const pw = createRequire(import.meta.url)(process.env.PLAYWRIGHT_CORE || 'playwright-core');
+const ROOT = path.resolve(import.meta.dirname, '../..'), TYPES = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.json': 'application/json', '.svg': 'image/svg+xml' };
+const srv = http.createServer(async (q, r) => { const p = path.join(ROOT, decodeURIComponent(new URL(q.url, 'http://x').pathname)); if (!p.startsWith(ROOT)) return r.writeHead(403).end(); try { const b = await readFile(p.endsWith('/') ? p + 'index.html' : p); r.writeHead(200, { 'Content-Type': TYPES[path.extname(p)] || 'text/html' }).end(b); } catch { r.writeHead(404).end(); } });
+await new Promise((ok) => srv.listen(0, '127.0.0.1', ok));
+const base = `http://127.0.0.1:${srv.address().port}/`;
+const browser = await pw[engine].launch(real ? { channel: 'chrome', args: ['--host-resolver-rules=MAP *.workers.dev ~NOTFOUND'] } : {});
+const T = Date.now() - 864e5;
+const exp = (id, o = {}) => ({ id, gid: 'g1', kind: 'expense', desc: 'Lunch ' + id, amount: 40000, date: T, category: 'food', paid: { me1: 40000 }, owed: { me1: 10000, dee1: 10000, pri1: 10000, rah1: 10000 }, split: { mode: 'exact', parts: {} }, by: 'me1', createdAt: T, updatedAt: T, ...o });
+const pay = exp('p1', { kind: 'settle', desc: 'Settlement', amount: 2000, category: 'settle', paid: { dee1: 2000 }, owed: { me1: 2000 } });
+const seed = (list, group = {}, flags = {}) => ({ v: 1, me: 'me1', lastGroup: 'g1', comments: {}, history: {}, people: Object.fromEntries([['me1', 'Namit'], ['dee1', 'Deepak'], ['pri1', 'Priya'], ['rah1', 'Rahul']].map(([id, name]) => [id, { id, name, phone: '', upi: '', createdAt: T, updatedAt: T }])), groups: { g1: { id: 'g1', name: 'Goa', members: ['me1', 'dee1', 'pri1', 'rah1'], createdAt: T, simplify: true, hue: 20, ...group } }, expenses: Object.fromEntries(list.map((e) => [e.id, e])), settings: { theme: 'dark', cur: '₹', persistAsked: true, flags: { telemetry: false, ...flags } } });
+const jobs = [];
+const t = (name, at, state, fn, only = '') => { if (only !== 'real' || real) jobs.push([name, at, state, fn]); };
+let pass = 0, fail = 0;
+async function run([name, at, state, fn]) {
+  const ctx = await browser.newContext({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true, serviceWorkers: 'block' });
+  await ctx.route((u) => !u.href.startsWith(base), (r) => r.abort());
+  const page = await ctx.newPage(), errs = []; page.on('pageerror', (e) => errs.push(e.message)); page.setDefaultTimeout(8000);
+  await page.addInitScript((s) => { if (!localStorage.getItem('hisaab:v1')) localStorage.setItem('hisaab:v1', s); }, JSON.stringify(state));
+  const cdp = real ? await ctx.newCDPSession(page) : null;
+  const send = (type, x, y) => (real ? cdp.send('Input.dispatchTouchEvent', { type: { down: 'touchStart', move: 'touchMove', up: 'touchEnd' }[type], touchPoints: type === 'up' ? [] : [{ x, y }] })
+    : page.evaluate(([k, x, y]) => { if (k === 'down') window.__on = document.elementFromPoint(x, y); window.__on.dispatchEvent(new PointerEvent('pointer' + k, { bubbles: true, cancelable: true, pointerId: 7, pointerType: 'touch', isPrimary: true, clientX: x, clientY: y })); }, [type, x, y]));
+  const h = {
+    page,
+    row: (sel) => page.locator(sel).first(),
+    finger: async (loc, dx, dy = 0, { from, hold = 0, keep } = {}) => {
+      await loc.scrollIntoViewIfNeeded(); await page.waitForTimeout(250); const b = await loc.boundingBox(), x = from ?? b.x + b.width / 2 - dx / 3, y = b.y + b.height / 2;
+      await send('down', x, y); if (hold) await page.waitForTimeout(hold);
+      for (let i = 1; i <= 8 && (dx || dy); i++) { await send('move', x + (dx * i) / 8, y + (dy * i) / 8); await page.waitForTimeout(16); }
+      if (!keep) { await send('up', x + dx, y + dy); await page.waitForTimeout(350); }
+      return () => send('up', x + dx, y + dy);
+    },
+    state: async () => { await page.waitForTimeout(250); return page.evaluate(() => JSON.parse(localStorage.getItem('hisaab:v1'))); },
+    hash: () => page.evaluate(() => location.hash),
+    shot: (n) => SHOT && page.screenshot({ path: `${SHOT}/${engine}-${n}.png` }),
+  };
+  try { await page.goto(base + at); await page.waitForSelector('#nav a'); await page.waitForTimeout(500); await fn(h); assert.deepEqual(errs, []); pass++; console.log('ok   ' + name); }
+  catch (e) { fail++; console.log('FAIL ' + name + '\n       ' + String(e.message).split('\n').slice(0, 8).join(' | ').slice(0, 400)); await h.shot('FAIL-' + name.replace(/\W+/g, '-')).catch(() => {}); }
+  await ctx.close();
+}
+const G = '#/g/g1', B = '#/g/g1/balances', M = '#/g/g1/members', three = seed([exp('a1'), exp('a2'), exp('a3')]), E = (id) => `[data-swipe="exp ${id}"]`;
+const at0 = async (h, sel) => (await h.page.locator(sel).evaluate((e) => getComputedStyle(e).transform)) === 'none';
+
+t('a short swipe left shows Delete, tapping it deletes, Undo brings it back', G, three, async (h) => {
+  await h.finger(h.row(E('a2')), -110); const del = h.page.locator('.sw-panel .left'); assert.equal(await del.isVisible(), true); assert.equal(await h.hash(), G); await h.shot('swipe-left');
+  assert.equal((await h.state()).expenses.a2.deleted, undefined); await del.tap({ position: { x: (await del.boundingBox()).width - 40, y: 20 } }); await h.page.waitForTimeout(400);
+  assert.equal((await h.state()).expenses.a2.deleted, true); assert.equal(await h.page.locator(E('a2')).count(), 0); assert.equal(await h.page.locator('.sw-panel').count(), 0);
+  await h.page.getByRole('button', { name: 'Undo' }).tap(); assert.equal((await h.state()).expenses.a2.deleted, false); assert.equal(await h.page.locator(E('a2')).count(), 1);
+});
+t('a long swipe left deletes at once, with Undo', G, three, async (h) => { await h.finger(h.row(E('a1')), -300); await h.page.waitForTimeout(300); assert.equal((await h.state()).expenses.a1.deleted, true); assert.equal(await h.page.getByRole('button', { name: 'Undo' }).count(), 1); });
+t('a long swipe right opens Edit, a short one shows the button', G, three, async (h) => {
+  await h.finger(h.row(E('a1')), 110); const ed = h.page.locator('.sw-panel .right'); assert.equal(await ed.isVisible(), true); await h.shot('swipe-right');
+  await h.finger(h.row(E('a3')), 300); assert.equal(await h.hash(), '#/e/a3/edit'); assert.ok((await h.page.locator('#save').innerText()).includes('Save'));
+});
+t('a small slip does nothing, a tap still opens the expense', G, three, async (h) => {
+  await h.finger(h.row(E('a1')), -30); await h.page.waitForTimeout(250); assert.equal(await h.hash(), G); assert.ok(await at0(h, E('a1'))); assert.equal(await h.page.locator('.sw-panel').count(), 0);
+  await h.page.waitForTimeout(450); await h.page.locator(E('a1')).tap(); await h.page.waitForTimeout(300); assert.equal(await h.hash(), '#/e/a1');
+});
+t('an open row closes on a tap on it, or elsewhere, and only one is open', G, three, async (h) => {
+  await h.finger(h.row(E('a1')), -110); await h.finger(h.row(E('a2')), -110); await h.page.waitForTimeout(300); assert.equal(await h.page.locator('.sw-panel').count(), 1); assert.ok(await at0(h, E('a1')));
+  await h.page.waitForTimeout(400); await h.page.locator(E('a2')).tap({ position: { x: 200, y: 20 } }); await h.page.waitForTimeout(400); assert.equal(await h.hash(), G); assert.equal(await h.page.locator('.sw-panel').count(), 0);
+  assert.deepEqual(Object.values((await h.state()).expenses).map((e) => !!e.deleted), [false, false, false]);
+});
+t('a swipe from either screen edge belongs to the browser', G, three, async (h) => { for (const [dx, from] of [[200, 8], [-200, 382]]) { await h.finger(h.row(E('a1')), dx, 0, { from }); assert.equal(await h.page.locator('.sw-panel').count(), 0); } assert.equal((await h.state()).expenses.a1.deleted, undefined); });
+const long = seed(Array.from({ length: 40 }, (_, i) => exp('x' + i)));
+t('moving up scrolls the page and never swipes, also when a little slanted', G, long, async (h) => {
+  for (const dx of [0, 60, -60]) { await h.row(E('x20')).scrollIntoViewIfNeeded(); await h.page.waitForTimeout(400); const y0 = await h.page.evaluate(() => scrollY); await h.finger(h.row(E('x20')), dx, -260); const y1 = await h.page.evaluate(() => scrollY); assert.ok(y1 - y0 > 100, `scrolled ${y1 - y0} with dx ${dx}`); assert.equal(await h.page.locator('.sw-panel').count(), 0); }
+  assert.ok(Object.values((await h.state()).expenses).every((e) => !e.deleted));
+}, 'real');
+t('a sideways swipe does not scroll the page', G, long, async (h) => { const row = h.row(E('x20')); await row.scrollIntoViewIfNeeded(); await h.page.waitForTimeout(300); const y0 = await h.page.evaluate(() => scrollY); await h.finger(row, -120, 25); assert.equal(await h.page.evaluate(() => scrollY), y0); assert.equal(await h.page.locator('.sw-panel').count(), 1); }, 'real');
+t('payments swipe too: delete raises the debt again', B, seed([exp('a1'), pay]), async (h) => {
+  assert.match(await h.page.locator('#view').innerText(), /₹80/); await h.finger(h.row(E('p1')), -300); await h.page.waitForTimeout(300);
+  assert.equal((await h.state()).expenses.p1.deleted, true); assert.doesNotMatch(await h.page.locator('#view').innerText(), /₹80\b/);
+});
+t('a person: swipe right records a payment, left asks before removing', M, seed([exp('a1')]), async (h) => {
+  await h.finger(h.row('[data-swipe^="person dee1"]'), 280); await h.page.waitForSelector('#sa'); assert.deepEqual([await h.page.locator('#pf').inputValue(), await h.page.locator('#pt').inputValue()], ['dee1', 'me1']);
+  await h.page.keyboard.press('Escape'); await h.page.waitForTimeout(500);
+  await h.finger(h.row('[data-swipe^="person pri1"]'), -280); await h.page.waitForSelector('.sheet [data-ok]'); assert.equal((await h.state()).groups.g1.removed, undefined); assert.match(await h.page.locator('.sheet').innerText(), /Remove Priya/);
+  await h.page.locator('.sheet [data-ok]').tap(); assert.deepEqual((await h.state()).groups.g1.removed, ['pri1']);
+});
+t('three dots on a person: record a part payment', B, seed([exp('a1')]), async (h) => {
+  await h.page.getByLabel('Options for Rahul').tap(); await h.page.waitForSelector('[data-x=pay]'); await h.page.waitForTimeout(200); await h.shot('person-menu'); await h.page.locator('[data-x=pay]').tap(); await h.page.waitForSelector('#sa');
+  assert.equal(await h.page.locator('#sa').inputValue(), ''); assert.equal(await h.page.locator('#ok').innerText(), 'Record payment'); assert.equal(await h.page.locator('#ok').isDisabled(), true);
+  await h.page.locator('#sa').fill('40'); await h.page.waitForTimeout(350); await h.shot('pay-sheet'); assert.match(await h.page.locator('#ok').innerText(), /Record ₹40/); assert.match(await h.page.locator('#left').innerText(), /₹60 left/);
+  await h.page.locator('#pa').tap(); assert.match(await h.page.locator('#left').innerText(), /in full/); await h.page.locator('#sa').fill('40'); await h.page.locator('#ok').tap();
+  assert.deepEqual(Object.values((await h.state()).expenses).filter((e) => e.kind === 'settle').map((e) => [e.amount, e.paid]), [[4000, { rah1: 4000 }]]);
+});
+t('three dots on the People page work without a group', '#/people', seed([exp('a1')]), async (h) => { await h.page.getByLabel('Options for Deepak').tap(); await h.page.locator('[data-x=pay]').tap(); await h.page.waitForSelector('#sa'); assert.equal(await h.page.locator('#pf').inputValue(), 'dee1'); });
+t('no button says Mark paid', B, seed([exp('a1')]), async (h) => { const s = await h.page.locator('#view').innerText(); assert.doesNotMatch(s, /mark(ed)? (as )?paid/i); assert.match(s, /Record payment/); await h.shot('balances'); });
+const plus = '#nav a[aria-label="Add expense"]';
+t('holding plus offers a payment, a tap still adds an expense', G, seed([exp('a1')]), async (h) => {
+  const up = await h.finger(h.row(plus), 0, 0, { hold: 600, keep: true }); await up(); await h.page.waitForTimeout(400); assert.equal(await h.hash(), G); await h.page.waitForSelector('.sheet [data-x=pay]'); await h.shot('plus-menu');
+  await h.page.locator('.sheet [data-x=pay]').tap(); await h.page.waitForSelector('#sa'); await h.page.keyboard.press('Escape'); await h.page.waitForTimeout(800);
+  await h.page.locator(plus).tap(); await h.page.waitForSelector('#save'); assert.match(await h.hash(), /^#\/add/);
+});
+t('a member cannot swipe what someone else added', G, seed([exp('a1', { by: 'dee1' }), exp('a2')], { live: { key: 'k'.repeat(24), map: {}, admin: false, admins: ['dee1'] } }), async (h) => { assert.equal(await h.page.locator(E('a1')).count(), 0); assert.equal(await h.page.locator(E('a2')).count(), 1); });
+t('with Swipe rows off nothing moves', G, seed([exp('a1')], {}, { swipe: false }), async (h) => { assert.equal(await h.page.locator('[data-swipe]').count(), 0); assert.equal(await h.page.locator('#swhint').count(), 0); });
+t('the hint goes after the first swipe and stays away', G, three, async (h) => { assert.equal(await h.page.locator('#swhint').count(), 1); await h.finger(h.row(E('a1')), -110); assert.equal(await h.page.locator('#swhint').count(), 0); assert.equal((await h.state()).settings.swiped, 1); });
+await Promise.all(Array.from({ length: 4 }, async () => { for (let j; (j = jobs.shift());) await run(j); }));
+console.log(`\n${engine}: ${pass} passed, ${fail} failed`);
+await browser.close(); srv.close(); process.exit(fail ? 1 : 0);

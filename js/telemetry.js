@@ -2,8 +2,10 @@
 // and crash messages. Never names, amounts, notes, bill text or group keys.
 import { scrub } from './scrub.js';
 const BASE = 'https://hisaab-sync.backinstock.workers.dev';
-const VERSION = 'h-2612310858';
-let queue = [], timer = null, enabledFn = () => true;
+const VERSION = 'h-2612312026';
+// A copy opened on a developer's computer, by a person or a test, is not a user.
+const LOCAL = /^(localhost|127\.0\.0\.1|\[::1\])$/.test(globalThis.location?.hostname || '');
+let queue = [], timer = null, enabledFn = () => !LOCAL;
 
 function uid() {
   try {
@@ -23,7 +25,7 @@ const ref = (() => { try { const h = document.referrer && new URL(document.refer
 export const routeOf = (path) => String(path || '/').split('?')[0].replace(/\/(g|e|p|join|import)\/[^/]+/g, '/$1/:id').slice(0, 40);
 
 export function initTelemetry(isEnabled) {
-  enabledFn = isEnabled;
+  enabledFn = () => !LOCAL && isEnabled();
   uid();
   addEventListener('pagehide', flush);
   document.addEventListener('visibilitychange', () => document.visibilityState === 'hidden' && flush());

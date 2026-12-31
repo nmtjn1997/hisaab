@@ -43,7 +43,8 @@ function cleanExpense(e) {
     deleted: !!e.deleted,
     repeat: e.repeat && (e.repeat.every === 'month' || e.repeat.every === 'week') ? { every: e.repeat.every, until: e.repeat.until ? int(e.repeat.until) : undefined } : null,
     repeatOf: ID.test(e.repeatOf || '') ? e.repeatOf : undefined,
-    receiptId: ID.test(e.receiptId || '') ? e.receiptId : undefined,
+    receiptId: ID.test(e.receiptId || '') && e.receiptId !== e.picOff ? e.receiptId : undefined,
+    picOff: ID.test(e.picOff || '') ? e.picOff : undefined, // the bill file taken off on purpose, so a phone that still has it cannot bring it back
     by: ID.test(e.by || '') ? e.by : undefined,
     editedBy: ID.test(e.editedBy || '') ? e.editedBy : undefined,
     createdAt: int(e.createdAt),
@@ -76,7 +77,7 @@ export function cleanGroup(g) {
   const m = g.meta && typeof g.meta === 'object' ? g.meta : null;
   // Absent weights mean a phone that does not know them, which is different from {} (nobody counts extra).
   const weights = m?.weights && typeof m.weights === 'object' ? { weights: Object.fromEntries(Object.entries(idMap(m.weights)).filter(([, n]) => n > 1).map(([k, n]) => [k, Math.min(9, n)]).slice(0, 200)) } : {};
-  const meta = m ? { ...weights, removed: (Array.isArray(m.removed) ? m.removed : []).filter((x) => ID.test(x)).slice(0, 200), ...(m.gone ? { gone: Object.fromEntries(Object.entries(idMap(m.gone)).slice(0, 400)) } : {}), cur: [m.cur, m.cur + ' '].find((c) => CURS.has(c)) || null, budget: m.budget ? Math.max(0, int(m.budget)) : null, start: m.start ? int(m.start) : null, end: m.end ? int(m.end) : null, at: int(m.at) } : null;
+  const meta = m ? { ...weights, ...(typeof m.files === 'boolean' ? { files: m.files } : {}), removed: (Array.isArray(m.removed) ? m.removed : []).filter((x) => ID.test(x)).slice(0, 200), ...(m.gone ? { gone: Object.fromEntries(Object.entries(idMap(m.gone)).slice(0, 400)) } : {}), cur: [m.cur, m.cur + ' '].find((c) => CURS.has(c)) || null, budget: m.budget ? Math.max(0, int(m.budget)) : null, start: m.start ? int(m.start) : null, end: m.end ? int(m.end) : null, at: int(m.at) } : null;
   return {
     meta,
     comments,
@@ -88,13 +89,14 @@ export function cleanGroup(g) {
   };
 }
 
-const LATER = ['trip', 'fund']; // expense fields that older versions of the app drop without knowing
+const LATER = ['trip', 'fund', 'picOff']; // expense fields that older versions of the app drop without knowing
 const knows = (e) => LATER.filter((k) => e[k] !== undefined).length;
 /** Put back what an older phone dropped, so its sync or edit cannot wipe it for the whole group. Changes `inc`. */
 export function carry(stored, inc) {
   for (const id in inc?.expenses || {}) {
     const n = inc.expenses[id], s = stored?.expenses?.[id];
     if (n && s) for (const k of LATER) if (n[k] === undefined && s[k] !== undefined) n[k] = s[k];
+    if (n?.picOff && n.receiptId === n.picOff) n.receiptId = undefined;
   }
   return inc;
 }
@@ -142,6 +144,7 @@ export function mergeGroup(a, b) {
   const listed = (m, other) => m?.gone || (m && m.at > (other?.at || 0) ? Object.fromEntries(m.removed.filter((id) => !(other?.gone?.[id] > 0)).map((id) => [id, m.at])) : {});
   const gone = mergeGone(listed(a.meta, b.meta), listed(b.meta, a.meta));
   const weights = top?.weights || a.meta?.weights || b.meta?.weights;
-  const meta = top && { ...top, ...(weights ? { weights } : {}), gone, removed: removedFrom(top.removed, gone) };
+  const files = [top, a.meta, b.meta].map((m) => m?.files).find((v) => v !== undefined); // absent means a phone that does not know it
+  const meta = top && { ...top, ...(weights ? { weights } : {}), ...(files === undefined ? {} : { files }), gone, removed: removedFrom(top.removed, gone) };
   return { name: named.name || a.name || b.name, nameAt: named.nameAt || 0, members: [...new Set([...(a.members || []), ...(b.members || [])])], people, expenses, comments, meta };
 }

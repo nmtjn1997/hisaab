@@ -2,8 +2,8 @@
 // has been stored (install below). Refreshing them one by one would mix two releases when the network
 // drops half way, and the app would not start offline. Everything else (fonts, flags.json) is shown
 // from the cache and refreshed behind. Bump VERSION on every deploy.
-const VERSION = 'h-2612310858';
-const SHELL = ['./', 'index.html', 'css/app.css', 'js/app.js', 'js/money.js', 'js/parse.js', 'js/store.js', 'js/share.js', 'js/receipt.js', 'js/voice.js', 'js/hindi.js', 'js/travel.js', 'js/icons.js', 'js/sync.js', 'js/merge.js', 'js/flags.js', 'js/repeat.js', 'js/fx.js', 'js/card.js', 'js/telemetry.js', 'js/scrub.js', 'js/history.js', 'js/search.js', 'js/access.js', 'js/push.js', 'js/account.js', 'js/sheets.js', 'js/google-id.js', 'js/backup.js', 'js/auth.js', 'js/push-key.js', 'js/webpush.js', 'flags.json', 'manifest.webmanifest', 'assets/icon.svg'];
+const VERSION = 'h-2612312026';
+const SHELL = ['./', 'index.html', 'css/app.css', 'js/app.js', 'js/money.js', 'js/parse.js', 'js/store.js', 'js/share.js', 'js/receipt.js', 'js/voice.js', 'js/hindi.js', 'js/travel.js', 'js/icons.js', 'js/sync.js', 'js/merge.js', 'js/flags.js', 'js/repeat.js', 'js/fx.js', 'js/swipe.js', 'js/card.js', 'js/telemetry.js', 'js/scrub.js', 'js/history.js', 'js/search.js', 'js/access.js', 'js/push.js', 'js/account.js', 'js/sheets.js', 'js/google-id.js', 'js/backup.js', 'js/auth.js', 'js/push-key.js', 'js/webpush.js', 'flags.json', 'manifest.webmanifest', 'assets/icon.svg'];
 
 const WHOLE = new Set(SHELL.filter((f) => f !== 'flags.json').map((f) => new URL(f, self.registration.scope).href));
 const SHARED = 'hisaab-shared';
