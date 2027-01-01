@@ -1,6 +1,6 @@
 // Group roles, enforced by the sync server. Pure: the Worker and the tests run this same code.
 //   admin:  add/remove people, rename, trip settings, edit or delete anyone's entry, make admins
-//   member: add new entries, edit or delete their own, comment
+//   member: add new entries, edit or delete their own and their family's, comment
 // Identity is the phone's device key (no accounts). A device claims one person when it joins;
 // the group creator's device starts as admin.
 
@@ -42,6 +42,7 @@ export function guard(stored, inc, who) {
   // Group-level settings are admin-only.
   out.name = stored.name; out.nameAt = stored.nameAt;
   out.meta = stored.meta || null;
+  const family = (id) => stored.meta?.families?.[id] || id;
   const known = new Set([...(stored.members || []), ...Object.keys(stored.people || {})]);
   out.members = (inc.members || []).filter((m) => (stored.members || []).includes(m) || m === pid);
   // People: a member may only rename themselves.
@@ -54,8 +55,8 @@ export function guard(stored, inc, who) {
       else denied.push(id);
     } else if (same(n, s) || (n.updatedAt || 0) <= (s.updatedAt || 0)) {
       out.expenses[id] = n; // not a change, merge keeps the stored copy
-    } else if (s.by && s.by === pid) {
-      out.expenses[id] = n; // your own entry
+    } else if (s.by && pid && family(s.by) === family(pid)) {
+      out.expenses[id] = n; // your own entry, or one of your family
     } else denied.push(id);
   }
   for (const id in inc.comments || {}) {
@@ -65,12 +66,22 @@ export function guard(stored, inc, who) {
   return { inc: out, denied };
 }
 
+/** A phone says whose family its person is in. Only a question: an admin answers it, by changing the group or with {asked: [pid]}. */
+export function askFamily(access, dev, head, group) {
+  const me = access[dev], there = (id) => (group?.members || []).includes(id) && !(group.meta?.removed || []).includes(id);
+  if (!me?.pid || me.seat || head === me.pid || !there(head) || group.meta?.families?.[me.pid]) return access;
+  return { ...access, [dev]: { ...me, with: head } };
+}
+/** {person: head} still waiting for an admin. Everyone gets it: until the answer, nobody counts that person as one more share. */
+export const familyAsks = (access) => Object.fromEntries(Object.values(access || {}).filter((v) => v.pid && v.with && !v.seat).map((v) => [v.pid, v.with]));
+
 /** Admin actions sent with a sync: {admins: {pid: true|false}}. Ignored unless the sender is admin. */
 export function applyRoleOps(access, ops, who) {
-  if (!who?.admin || (!ops?.admins && !ops?.approve && !ops?.reject)) return access;
+  if (!who?.admin || (!ops?.admins && !ops?.approve && !ops?.reject && !ops?.asked)) return access;
   const a = { ...access };
   for (const id of ops.approve || []) for (const d in a) if (d.slice(0, 10) === id && a[d].wants) a[d] = { ...a[d], pid: a[d].wants, wants: undefined, admin: a[d].admin || !!a['pid:' + a[d].wants]?.admin };
   for (const id of ops.reject || []) for (const d in a) if (d.slice(0, 10) === id && a[d].wants) a[d] = { ...a[d], wants: undefined, rejected: true };
+  if (Array.isArray(ops.asked)) for (const d in a) if (a[d].with && ops.asked.includes(a[d].pid)) a[d] = { ...a[d], with: undefined };
   for (const [pid, on] of Object.entries(ops.admins || {})) {
     if (!/^[\w:-]{1,40}$/.test(pid)) continue;
     for (const dev in a) if (a[dev].pid === pid) a[dev] = { ...a[dev], admin: !!on };

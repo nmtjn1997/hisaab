@@ -52,6 +52,16 @@ function cleanExpense(e) {
   };
 }
 
+/**
+ * Who belongs to whose family: {person: head}. One level: a head is never in another family, so an entry whose
+ * head is listed itself is dropped. Everyone in it must be in `members`.
+ */
+export function cleanFamilies(o, members) {
+  const f = {}, here = new Set(members);
+  for (const id in o) if (ID.test(id) && ID.test(o[id] || '') && o[id] !== id && here.has(id) && here.has(o[id])) f[id] = o[id];
+  return Object.fromEntries(Object.entries(f).filter(([, head]) => !f[head]).slice(0, 200));
+}
+
 export const CURS = new Set(['₹', '$', '€', '£', 'AED ', 'S$', '฿', '¥', 'Rp ', 'RM ', 'A$', 'C$', 'NPR ', 'LKR ']);
 /** Validate and trim untrusted group data. */
 export function cleanGroup(g) {
@@ -77,13 +87,16 @@ export function cleanGroup(g) {
   const m = g.meta && typeof g.meta === 'object' ? g.meta : null;
   // Absent weights mean a phone that does not know them, which is different from {} (nobody counts extra).
   const weights = m?.weights && typeof m.weights === 'object' ? { weights: Object.fromEntries(Object.entries(idMap(m.weights)).filter(([, n]) => n > 1).map(([k, n]) => [k, Math.min(9, n)]).slice(0, 200)) } : {};
-  const meta = m ? { ...weights, ...(typeof m.files === 'boolean' ? { files: m.files } : {}), removed: (Array.isArray(m.removed) ? m.removed : []).filter((x) => ID.test(x)).slice(0, 200), ...(m.gone ? { gone: Object.fromEntries(Object.entries(idMap(m.gone)).slice(0, 400)) } : {}), cur: [m.cur, m.cur + ' '].find((c) => CURS.has(c)) || null, budget: m.budget ? Math.max(0, int(m.budget)) : null, start: m.start ? int(m.start) : null, end: m.end ? int(m.end) : null, at: int(m.at), ...(m.setAt === undefined ? {} : { setAt: int(m.setAt) }) } : null;
+  const members = (Array.isArray(g.members) ? g.members : []).filter((m) => ID.test(m)).slice(0, 200);
+  // Absent families mean the same as absent weights.
+  const families = m?.families && typeof m.families === 'object' ? { families: cleanFamilies(m.families, members) } : {};
+  const meta = m ? { ...weights, ...families, ...(typeof m.files === 'boolean' ? { files: m.files } : {}), removed: (Array.isArray(m.removed) ? m.removed : []).filter((x) => ID.test(x)).slice(0, 200), ...(m.gone ? { gone: Object.fromEntries(Object.entries(idMap(m.gone)).slice(0, 400)) } : {}), cur: [m.cur, m.cur + ' '].find((c) => CURS.has(c)) || null, budget: m.budget ? Math.max(0, int(m.budget)) : null, start: m.start ? int(m.start) : null, end: m.end ? int(m.end) : null, at: int(m.at), ...(m.setAt === undefined ? {} : { setAt: int(m.setAt) }) } : null;
   return {
     meta,
     comments,
     name: str(g.name, 50),
     nameAt: int(g.nameAt),
-    members: (Array.isArray(g.members) ? g.members : []).filter((m) => ID.test(m)).slice(0, 200),
+    members,
     people,
     expenses,
   };
@@ -130,10 +143,10 @@ export function mergeGone(a, b) {
 }
 export const removedFrom = (list, gone) => [...new Set([...(list || []), ...Object.keys(gone)])].filter((id) => !(gone[id] < 0)).sort();
 
-/** When the trip settings (currency, budget, dates, weights, files) last changed. Removing somebody moves only `at`; older apps send no `setAt`. */
+/** When the trip settings (currency, budget, dates, weights, families, files) last changed. Removing somebody moves only `at`; older apps send no `setAt`. */
 export const setTime = (m) => m?.setAt ?? m?.at ?? 0;
 /** The trip settings as one text, to see if two copies differ. What `like` does not hold is left out. */
-export const settingsText = (m, like = m) => canon({ cur: like.cur ? m.cur : null, budget: m.budget || null, start: m.start || null, end: m.end || null, weights: like.weights ? m.weights : null, files: like.files === undefined ? null : m.files });
+export const settingsText = (m, like = m) => canon({ cur: like.cur ? m.cur : null, budget: m.budget || null, start: m.start || null, end: m.end || null, weights: like.weights ? m.weights : null, families: (like.families && m.families) || null, files: like.files === undefined ? null : m.files });
 
 export function mergeGroup(a, b) {
   if (!a) return b;
@@ -153,7 +166,8 @@ export function mergeGroup(a, b) {
   const alike = a.meta && b.meta && settingsText(a.meta, b.meta) === settingsText(b.meta, a.meta), set = !alike && setTime(b.meta) > setTime(a.meta) ? b.meta : a.meta || b.meta || null;
   const times = [a.meta, b.meta].filter((m) => m?.setAt !== undefined).map((m) => m.setAt), setAt = alike && times.length ? Math.max(...times) : setTime(set);
   const weights = set?.weights || a.meta?.weights || b.meta?.weights;
+  const families = set?.families || a.meta?.families || b.meta?.families;
   const files = [set, a.meta, b.meta].map((m) => m?.files).find((v) => v !== undefined); // absent means a phone that does not know it
-  const meta = top && { ...top, cur: set.cur, budget: set.budget, start: set.start, end: set.end, setAt, ...(weights ? { weights } : {}), ...(files === undefined ? {} : { files }), gone, removed: removedFrom(top.removed, gone) };
+  const meta = top && { ...top, cur: set.cur, budget: set.budget, start: set.start, end: set.end, setAt, ...(weights ? { weights } : {}), ...(families ? { families } : {}), ...(files === undefined ? {} : { files }), gone, removed: removedFrom(top.removed, gone) };
   return { name: named.name || a.name || b.name, nameAt: named.nameAt || 0, members: [...new Set([...(a.members || []), ...(b.members || [])])], people, expenses, comments, meta };
 }

@@ -1,9 +1,9 @@
 // Hisaab live groups. One Durable Object per group: strongly consistent, merges on write.
 // The group key never leaves the client in a URL the server sees; only its SHA-256 is stored.
 import { DurableObject } from 'cloudflare:workers';
-import { cleanGroup, mergeGroup, carry } from '../js/merge.js';
+import { cleanGroup, mergeGroup, carry, ID } from '../js/merge.js';
 import { diffEntry } from '../js/history.js';
-import { admit, guard, applyRoleOps, adminPids, pendingClaims } from '../js/access.js';
+import { admit, guard, applyRoleOps, adminPids, pendingClaims, askFamily, familyAsks } from '../js/access.js';
 import { sendPush, allowedEndpoint, pushLines } from '../js/webpush.js';
 import { scrub } from '../js/scrub.js';
 import { verifyGoogleToken, makeSession, readSession } from '../js/auth.js';
@@ -108,7 +108,7 @@ export class GroupDO extends DurableObject {
   }
   // Durable Objects run one request at a time per group (input gate), so read-merge-write
   // below is atomic: two phones pushing at the same instant cannot overwrite each other.
-  async sync(keyHash, incoming, newHash, histSince = 0, dev = '', devFull = '', me = '', roleOps = null, pushSub = null) {
+  async sync(keyHash, incoming, newHash, histSince = 0, dev = '', devFull = '', me = '', roleOps = null, pushSub = null, ask = '') {
     const cur = await this.ctx.storage.get('g');
     if (cur && cur.keyHash !== keyHash) return { status: 403, body: { error: 'wrong key' } };
     // Roles: the first device (creator, or first one seen on an older group) is admin.
@@ -116,12 +116,13 @@ export class GroupDO extends DurableObject {
     let access = admit(prevAccess, devFull, me, !prevAccess || !Object.keys(prevAccess).length);
     const who = devFull && access[devFull] ? { pid: access[devFull].pid, admin: access[devFull].admin } : { pid: null, admin: false };
     if (roleOps) access = applyRoleOps(access, roleOps, who);
+    if (ask && devFull) access = askFamily(access, devFull, ask, cur?.data);
     // This phone's push subscription id ('' = turned off), so the server can wake it when others write.
     if (devFull && access[devFull] && pushSub !== null && (access[devFull].push || '') !== pushSub) access = { ...access, [devFull]: { ...access[devFull], push: pushSub || undefined } };
     const accessChanged = JSON.stringify(access) !== JSON.stringify(prevAccess || {});
     if (accessChanged) await this.ctx.storage.put('access', access);
     const mine = devFull ? access[devFull] : null;
-    const roles = { me: { ...who, wants: mine?.wants || null, rejected: !!mine?.rejected }, admins: adminPids(access), ...(who.admin ? { pending: pendingClaims(access) } : {}) };
+    const roles = { me: { ...who, wants: mine?.wants || null, rejected: !!mine?.rejected }, admins: adminPids(access), asks: familyAsks(access), ...(who.admin ? { pending: pendingClaims(access) } : {}) };
     if (newHash && !who.admin) return { status: 403, body: { error: 'only admins can reset the link' } };
     // Only real changes count against the 120-a-minute write budget; re-sends of known data are free.
     const budget = () => {
@@ -429,7 +430,7 @@ export default {
     const devFull = req.headers.get('X-Device') ? await sha256('D:' + req.headers.get('X-Device')) : '';
     const me = /^[\w:-]{1,40}$/.test(req.headers.get('X-Me') || '') ? req.headers.get('X-Me') : '';
     const ps = typeof body.push === 'string' ? (allowedEndpoint(body.push) ? await subId(body.push) : '') : null;
-    const r = await stub.sync(await sha256(key), body.data || null, nk ? await sha256(nk) : null, Math.max(0, +body.histSince || 0), dev, devFull, me, body.roles && typeof body.roles === 'object' ? body.roles : null, ps);
+    const r = await stub.sync(await sha256(key), body.data || null, nk ? await sha256(nk) : null, Math.max(0, +body.histSince || 0), dev, devFull, me, body.roles && typeof body.roles === 'object' ? body.roles : null, ps, typeof body.ask === 'string' && ID.test(body.ask) ? body.ask : '');
     if (r.notify?.subs.length && env.DB && env.VAPID_PRIVATE) ctx.waitUntil(deliver(env, r.notify.subs, { tag: 'g:' + m[1], url: '#/g/' + m[1], ...r.notify.lines }).catch(() => {}));
     if (r.files) ctx.waitUntil(noteFiles(env, m[1], stub, r.files).catch(() => {}));
     // Sync health, keyed by a one-way hash of the group id: counts and timings, never content.

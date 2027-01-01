@@ -23,7 +23,7 @@ export function backupPayload(state) {
   return rest;
 }
 
-const SET = ['cur', 'budget', 'start', 'end', 'weights', 'files', 'setAt']; // group settings, changed together
+const SET = ['cur', 'budget', 'start', 'end', 'weights', 'families', 'files', 'setAt']; // group settings, changed together
 const time = (g) => setTime({ setAt: g.setAt, at: g.metaAt });
 /** One group from two phones: the newer record, but the name, the settings and the people each by their own time. */
 function oneGroup(a, b) {

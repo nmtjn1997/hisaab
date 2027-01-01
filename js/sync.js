@@ -12,6 +12,7 @@ export const newKey = () => b64url(crypto.getRandomValues(new Uint8Array(18)));
 const toRemote = (g) => { const r = {}; for (const k in g.live.map || {}) r[g.live.map[k]] = k; return (id) => r[id] || id; };
 const toLocal = (g) => (id) => g.live.map?.[id] || id;
 const mapObj = (o, f) => Object.fromEntries(Object.entries(o || {}).map(([k, v]) => [f(k), v]));
+const mapBoth = (o, f) => Object.fromEntries(Object.entries(o || {}).map(([k, v]) => [f(k), f(v)])); // {person: head}
 const mapExp = (e, f) => ({
   ...e,
   paid: mapObj(e.paid, f),
@@ -32,7 +33,7 @@ export function payload(gid) {
   for (const e of exps) { const { gid: _g, imported: _i, ...rest } = mapExp(e, f); expenses[rest.id] = rest; }
   const comments = {};
   for (const c of Object.values(st.comments || {})) if (c.gid === gid) { const { gid: _g, ...rest } = c; comments[c.id] = { ...rest, by: f(c.by) }; }
-  const meta = g.metaAt ? { weights: mapObj(g.weights, f), removed: (g.removed || []).map(f), gone: mapObj(g.gone, f), cur: g.cur || null, budget: g.budget || null, start: g.start || null, end: g.end || null, ...(g.files === undefined ? {} : { files: g.files }), at: g.metaAt, ...(g.setAt === undefined ? {} : { setAt: g.setAt }) } : null;
+  const meta = g.metaAt ? { weights: mapObj(g.weights, f), ...(g.families ? { families: mapBoth(g.families, f) } : {}), removed: (g.removed || []).map(f), gone: mapObj(g.gone, f), cur: g.cur || null, budget: g.budget || null, start: g.start || null, end: g.end || null, ...(g.files === undefined ? {} : { files: g.files }), at: g.metaAt, ...(g.setAt === undefined ? {} : { setAt: g.setAt }) } : null;
   return { name: g.name, nameAt: g.nameAt || g.createdAt || 0, members: g.members.map(f), people, expenses, comments, meta };
 }
 
@@ -74,9 +75,9 @@ export function apply(gid, raw) {
   // Two phones with the same stamp: the group's copy wins, so all phones agree.
   // Members cannot change group settings, so the server's copy always wins on their phones.
   const member = g.live?.admin === false;
-  const m = data.meta, own = { ...g, at: g.metaAt, weights: mapObj(g.weights, toRemote(g)) }, seen = member && JSON.stringify(m) === JSON.stringify(g.metaSeen || null);
+  const m = data.meta, own = { ...g, at: g.metaAt, weights: mapObj(g.weights, toRemote(g)), ...(g.families ? { families: mapBoth(g.families, toRemote(g)) } : {}) }, seen = member && JSON.stringify(m) === JSON.stringify(g.metaSeen || null);
   if (m && !seen && (member || setTime(m) > setTime(own) || (setTime(m) === setTime(own) && settingsText(m) !== settingsText(own, m)))) {
-    Object.assign(g, { cur: m.cur || (g.curHere ? g.cur : null), budget: m.budget, start: m.start, end: m.end, setAt: setTime(m), ...(m.weights ? { weights: mapObj(m.weights, f) } : {}), ...(m.files === undefined ? {} : { files: m.files }) });
+    Object.assign(g, { cur: m.cur || (g.curHere ? g.cur : null), budget: m.budget, start: m.start, end: m.end, setAt: setTime(m), ...(m.weights ? { weights: mapObj(m.weights, f) } : {}), ...(m.families ? { families: mapBoth(m.families, f) } : {}), ...(m.files === undefined ? {} : { files: m.files }) });
     changed++;
   }
   if (m && !seen && (member || (m.at || 0) > (g.metaAt || 0))) { g.metaSeen = m; g.setAt ??= g.metaAt || 0; Object.assign(g, { removed: (m.removed || []).map(f), metaAt: m.at }); changed++; }
@@ -125,20 +126,22 @@ export function sync(gid, { push = true } = {}) {
       // Push only when this phone has something new; otherwise just pull (cheap, never rate-limited).
       const roles = g.live.pendingRoles || null;
       push = push === 'force' || !!roles || (push && sent !== g.live.sig);
-      const body = JSON.stringify({ ...(push ? { data: payload(gid) } : {}), ...(roles ? { roles } : {}), ...(typeof S.state.settings.push === 'string' ? { push: g.deleted ? '' : S.state.settings.push } : {}), histSince: g.live.histSeq || 0 });
+      const body = JSON.stringify({ ...(push ? { data: payload(gid) } : {}), ...(roles ? { roles } : {}), ...(g.live.ask ? { ask: toRemote(g)(g.live.ask) } : {}), ...(typeof S.state.settings.push === 'string' ? { push: g.deleted ? '' : S.state.settings.push } : {}), histSince: g.live.histSeq || 0 });
       const r = await fetch(API + gid, { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Key': g.live.key, 'X-Device': device(), 'X-Me': toRemote(g)(S.state.me) }, body });
       if (r.status === 429) { again.add(gid); wait = 3000; return { ok: false, error: 'Busy, will retry' }; }
       if (r.status === 403) { g.live.error = 'This live link was replaced'; S.save(); return { ok: false, error: g.live.error }; }
       if (!r.ok) throw new Error('HTTP ' + r.status);
       const { data, hist, roles: rr, denied } = await r.json();
       if (roles) delete g.live.pendingRoles;
+      const asked = JSON.stringify(g.live.asks || {});
       if (rr) {
         g.live.admin = !!rr.me?.admin; g.live.admins = (rr.admins || []).map(toLocal(g));
         g.live.wants = rr.me?.wants ? toLocal(g)(rr.me.wants) : null; g.live.rejected = !!rr.me?.rejected;
+        if (rr.asks) { g.live.asks = mapBoth(rr.asks, toLocal(g)); delete g.live.ask; }
         g.live.pending = (rr.pending || []).map((p) => ({ ...p, wants: toLocal(g)(p.wants) }));
       }
       const refused = revertDenied(gid, data, denied);
-      const changed = apply(gid, data) + applyHistory(gid, hist) + refused;
+      const changed = apply(gid, data) + applyHistory(gid, hist) + refused + (asked !== JSON.stringify(g.live.asks || {}) ? 1 : 0);
       if (refused) g.live.denied = { n: refused, at: Date.now() };
       if (push) g.live.sig = sent;
       if (sig(gid) !== g.live.sig) again.add(gid); // something changed while we were away

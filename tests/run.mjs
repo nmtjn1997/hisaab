@@ -7,7 +7,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import assert from 'node:assert/strict';
 import { parseExpense, sayAgain, splitExpenses, correctName, fixSaid, sameSound, splitNames, loanDoubt, payerDoubt } from '../js/parse.js';
-import { computeOwed, balances, pairwise, simplify, allocate, sumVals, fmt } from '../js/money.js';
+import { computeOwed, balances, foldExp, pairwise, simplify, allocate, sumVals, fmt } from '../js/money.js';
 
 const people = [
   { id: 'me', name: 'Namit' },
@@ -315,7 +315,7 @@ t('usne pronoun', () => {
   assert.deepEqual(d.paid, { dee: 60000, me: 40000 });
 });
 
-import { mergeGroup, cleanGroup } from '../js/merge.js';
+import { mergeGroup, cleanGroup, settingsText } from '../js/merge.js';
 t('merge: newer edit wins, deletes win, members union', () => {
   const a = { name: 'Trip', nameAt: 1, members: ['x', 'y'], people: {}, expenses: { e1: { id: 'e1', desc: 'old', updatedAt: 1 }, e2: { id: 'e2', desc: 'keep', updatedAt: 5 } } };
   const b = { name: 'Goa', nameAt: 2, members: ['y', 'z'], people: {}, expenses: { e1: { id: 'e1', desc: 'new', updatedAt: 3 }, e2: { id: 'e2', deleted: true, desc: 'keep', updatedAt: 4 } } };
@@ -953,7 +953,7 @@ t('nudges: owed 7+ days and not reminded this week', () => {
   assert.deepEqual([100, 499, 500, 600].map((n) => { const [x] = dueNudges({ r: 700 - n }, [...lent, back(n)], 'me', {}, now); return [x.days, x.due]; }), [[30, true], [30, true], [12, true], [12, true]]);
 });
 
-import { admit, guard, applyRoleOps, adminPids, pendingClaims } from '../js/access.js';
+import { admit, guard, applyRoleOps, adminPids, pendingClaims, askFamily, familyAsks } from '../js/access.js';
 t('roles: creator is admin, members add and edit only their own', () => {
   let acc = admit(null, 'devA', 'namit', true);
   acc = admit(acc, 'devB', 'deepak', false);
@@ -1402,6 +1402,56 @@ t('a stay booking with its dates above the words check-in is read', () => {
   t('weights: a split the text spells out is not changed', () => {
     const r = parseExpense('hotel 6000 split 70-30 between me and Amit', { people, members: ['m', 'a', 'b'], me: 'm', weights: W });
     assert.deepEqual(computeOwed(r.amount, r.split), { m: 420000, a: 180000 });
+  });
+  t('family: one share whoever is named, and the one who paid stays the payer', () => {
+    // Namit and Himi are one family, Deepak and Himani another.
+    const P = [{ id: 'n', name: 'Namit' }, { id: 'h', name: 'Himi' }, { id: 'd', name: 'Deepak' }, { id: 'k', name: 'Himani' }], F = { h: 'n', k: 'd' };
+    const read = (text, me = 'n') => { const r = parseExpense(text, { people: P.map((p) => (p.id === me ? { ...p, aliases: ['me'] } : p)), members: ['n', 'h', 'd', 'k'], me, unit: (id) => F[id] || id, weights: {} }); return [r.kind || 'expense', r.paid, computeOwed(r.amount, r.split)]; };
+    for (const me of ['n', 'h', 'd', 'k']) {
+      assert.deepEqual(read('dinner 1000 split with everyone', me), ['expense', { [me]: 100000 }, { n: 50000, d: 50000 }], me);
+      assert.deepEqual(read('Himi paid 800 for lunch', me), ['expense', { h: 80000 }, { n: 40000, d: 40000 }], me);
+      assert.deepEqual(read('pizza 900 paid by Himani split between Namit, Himi, Deepak and Himani', me)[2], { n: 45000, d: 45000 }, me);
+      assert.deepEqual(read('lunch 1000, Himani had 300, rest everyone', me)[2], { d: 30000, n: 70000 }, me);
+    }
+    assert.deepEqual(read('cab 400 for me and Deepak', 'h')[2], { n: 20000, d: 20000 });
+    assert.deepEqual(read('Himani gave Himi 500'), ['settle', { k: 50000 }, { h: 50000 }]);
+  });
+  t('family: any phones of two couples give one balance, and random histories add up to zero', () => {
+    let seed = 7; const rnd = (n) => (seed = (seed * 48271) % 2147483647) % n, all = ['n', 'h', 'd', 'k', 'z'], F = { h: 'n', k: 'd' }, f = (id) => F[id] || id;
+    for (let i = 0; i < 300; i++) {
+      const list = Array.from({ length: 12 }, () => { const amount = 1 + rnd(99999), parts = Object.fromEntries(all.filter(() => rnd(3)).map((id) => [id, 1 + rnd(2)])); return { paid: allocate(amount, { [all[rnd(5)]]: 1, [all[rnd(5)]]: 2 }), owed: computeOwed(amount, { mode: 'equal', parts: Object.keys(parts).length ? parts : { n: 1 } }) }; });
+      const raw = balances(list), one = list.map((e) => foldExp(e, f)), b = balances(one);
+      assert.equal(sumVals(raw), 0); assert.equal(sumVals(b), 0); // an older phone, which knows no families, adds up too
+      for (const id of ['n', 'd', 'z']) assert.equal(b[id] || 0, all.filter((x) => f(x) === id).reduce((s, x) => s + (raw[x] || 0), 0));
+      assert.ok(simplify(b).every((x) => x.from !== x.to && !(x.from in F) && !(x.to in F)));
+      for (const id of ['n', 'd', 'z']) assert.equal(sumVals(pairwise(one, id)), b[id] || 0);
+    }
+  });
+  t('family: sync keeps it, checks it, and an older phone cannot wipe it', () => {
+    const g = (meta) => cleanGroup({ name: 'G', members: ['a', 'b', 'c', 'd'], people: {}, expenses: {}, meta });
+    const mine = g({ at: 1, setAt: 1, families: { a: 'b', b: 'c', d: 'd', x: 'a', c: 'nobody', __proto__: 'a' } });
+    assert.deepEqual(mine.meta.families, { b: 'c' }); // one level, members only
+    assert.deepEqual(mergeGroup(mine, g({ at: 5, setAt: 5, budget: 100 })).meta.families, { b: 'c' });
+    assert.deepEqual(mergeGroup(mine, g({ at: 5, setAt: 5, families: {} })).meta.families, {});
+    assert.equal(g({ at: 1 }).meta.families, undefined);
+    assert.notEqual(settingsText(mine.meta), settingsText(g({ at: 1, setAt: 1, families: {} }).meta, mine.meta));
+  });
+  t('family: only an admin makes one, a member may ask, and may edit the entries of their own family', () => {
+    const e = (id, by, updatedAt = 1, desc = 'x') => ({ id, desc, amount: 100, date: 1, paid: { [by]: 100 }, owed: { n: 50, d: 50 }, split: { mode: 'equal', parts: { n: 1, d: 1 } }, by, createdAt: 1, updatedAt });
+    const at = (families, expenses, setAt = 1) => cleanGroup({ name: 'G', members: ['n', 'h', 'd', 'k'], people: {}, expenses, meta: { at: setAt, setAt, families } });
+    const stored = at({ h: 'n' }, { a: e('a', 'n'), b: e('b', 'd') }), himi = { pid: 'h', admin: false }, k = { pid: 'k', admin: false };
+    const r = guard(stored, at({ h: 'n', k: 'n' }, { a: e('a', 'n', 9, 'new'), b: e('b', 'd', 9, 'new') }, 99), himi);
+    assert.deepEqual(r.denied, ['b']); assert.equal(r.inc.expenses.a.desc, 'new');
+    const m = mergeGroup(stored, r.inc); assert.deepEqual(m.meta.families, { h: 'n' }); assert.equal(m.expenses.b.desc, 'x');
+    const forged = guard(stored, at({ h: 'n', k: 'n' }, { a: e('a', 'n', 9, 'new') }, 99), k); // the map in the message counts for nothing
+    assert.deepEqual(forged.denied, ['a']); assert.deepEqual(mergeGroup(stored, forged.inc).meta.families, { h: 'n' });
+    let acc = admit(admit(null, 'D1', 'n', true), 'D2', 'k', false);
+    assert.deepEqual(familyAsks(askFamily(acc, 'D2', 'd', stored)), { k: 'd' });
+    for (const bad of ['k', 'nobody']) assert.deepEqual(familyAsks(askFamily(acc, 'D2', bad, stored)), {});
+    acc = askFamily(acc, 'D2', 'd', stored);
+    assert.deepEqual(familyAsks(applyRoleOps(acc, { asked: ['k'] }, { pid: 'k', admin: false })), { k: 'd' });
+    assert.deepEqual(familyAsks(applyRoleOps(acc, { asked: ['k'] }, { pid: 'n', admin: true })), {});
+    assert.deepEqual(guard(stored, at({ h: 'n' }, { a: e('a', 'n', 9, 'new') }), k).denied, ['a']); // asking gives no rights
   });
   t('weights: sync keeps them, bounds them, and an older phone cannot wipe them', () => {
     const g = (meta) => cleanGroup({ name: 'T', nameAt: 1, members: ['a', 'b'], people: {}, expenses: {}, meta });

@@ -43,7 +43,7 @@ async function run([name, at, state, fn]) {
     hash: () => page.evaluate(() => location.hash),
     shot: (n) => SHOT && page.screenshot({ path: `${SHOT}/${engine}-${n}.png` }),
   };
-  try { await page.goto(base + at); await page.waitForSelector('#nav a'); await page.waitForTimeout(500); await fn(h); assert.deepEqual(errs, []); pass++; console.log('ok   ' + name); }
+  try { await page.goto(base + at); await page.waitForSelector(state.me ? '#nav a' : '.welcome'); await page.waitForTimeout(500); await fn(h); assert.deepEqual(errs, []); pass++; console.log('ok   ' + name); }
   catch (e) { fail++; console.log('FAIL ' + name + '\n       ' + String(e.message).split('\n').slice(0, 8).join(' | ').slice(0, 400)); await h.shot('FAIL-' + name.replace(/\W+/g, '-')).catch(() => {}); }
   await ctx.close();
 }
@@ -105,6 +105,19 @@ t('holding plus offers a payment, a tap still adds an expense', G, seed([exp('a1
 t('a member cannot swipe what someone else added', G, seed([exp('a1', { by: 'dee1' }), exp('a2')], { live: { key: 'k'.repeat(24), map: {}, admin: false, admins: ['dee1'] } }), async (h) => { assert.equal(await h.page.locator(E('a1')).count(), 0); assert.equal(await h.page.locator(E('a2')).count(), 1); });
 t('with Swipe rows off nothing moves', G, seed([exp('a1')], {}, { swipe: false }), async (h) => { assert.equal(await h.page.locator('[data-swipe]').count(), 0); assert.equal(await h.page.locator('#swhint').count(), 0); });
 t('the hint goes after the first swipe and stays away', G, three, async (h) => { assert.equal(await h.page.locator('#swhint').count(), 1); await h.finger(h.row(E('a1')), -110); assert.equal(await h.page.locator('#swhint').count(), 0); assert.equal((await h.state()).settings.swiped, 1); });
+t('a pasted link on a new phone: join by a new name, with a family', '#/welcome', { v: 1, me: null, people: {}, groups: {}, expenses: {}, comments: {}, history: {}, settings: { theme: 'dark', cur: '₹', persistAsked: true, flags: { telemetry: false } } }, async (h) => {
+  let asked; const data = { name: 'Diu', nameAt: 1, members: ['r0', 'r1'], people: { r0: { id: 'r0', name: 'Namit', updatedAt: 1 }, r1: { id: 'r1', name: 'Deepak', updatedAt: 1 } }, expenses: {}, comments: {}, meta: null };
+  await h.page.route(/workers\.dev\/g\/gx$/, (r) => { if (r.request().method() === 'OPTIONS') return r.fulfill({ status: 204, headers: { 'Access-Control-Allow-Origin': '*', 'Access-Control-Allow-Headers': '*' } }); asked = JSON.parse(r.request().postData() || '{}').ask || asked; return r.fulfill({ json: { data, hist: [], denied: [], roles: { me: { pid: 'x', admin: false }, admins: ['r0'], pending: [] } }, headers: { 'Access-Control-Allow-Origin': '*' } }); });
+  await h.page.getByText('Open a group link').click(); await h.page.locator('#lk').fill(`Join "Diu" on Hisaab:\nhttps://gethisaab.pages.dev/#/join/gx~${'k'.repeat(24)}`); await h.page.locator('#lko').click(); await h.page.waitForSelector('#join');
+  await h.page.locator('#myname').fill('Himi'); await h.page.locator('#with [data-w=r0]').click(); await h.shot('join'); await h.page.locator('#join').click(); await h.page.waitForSelector('#nav a');
+  assert.match(await h.hash(), /^#\/g\/gx/); assert.equal(asked, 'r0'); assert.match(await h.page.locator('#view').innerText(), /You said you are with Namit/);
+});
+const shared1 = () => { const s = seed([exp('a1')]); s.groups.g1.live = { key: 'k'.repeat(24), map: {}, admin: true, syncedAt: T }; return s; };
+t('pulling down from the top reloads, a short pull does not', G, shared1(), async (h) => {
+  let asked = 0; await h.page.route(/workers\.dev\/g\/g1$/, (r) => { asked++; return r.fulfill({ json: { data: { name: 'Goa', members: ['me1', 'dee1'], people: {}, expenses: {} }, hist: [], denied: [], roles: { me: { pid: 'me1', admin: true }, admins: ['me1'], pending: [] } }, headers: { 'Access-Control-Allow-Origin': '*' } }); });
+  const top = h.page.locator('.hero'); await h.finger(top, 0, 50); assert.equal(await h.page.getByText('Up to date').count(), 0);
+  await h.finger(top, 0, 260); await h.page.getByText('Up to date').waitFor(); assert.ok(asked > 0); assert.match(await h.page.locator('#fresh').innerText(), /Updated \d+ s ago/); assert.equal(await h.page.locator('.pull').count(), 0); await h.shot('reload');
+}, 'real');
 await Promise.all(Array.from({ length: 4 }, async () => { for (let j; (j = jobs.shift());) await run(j); }));
 console.log(`\n${engine}: ${pass} passed, ${fail} failed`);
 await browser.close(); srv.close(); process.exit(fail ? 1 : 0);

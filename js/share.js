@@ -33,7 +33,8 @@ export async function packGroup(state, gid) {
   const ix = Object.fromEntries(ids.map((id, i) => [id, i]));
   const mapObj = (o) => Object.entries(o).map(([k, v]) => [ix[k], v]);
   const ex = Object.values(state.expenses).filter((e) => e.gid === gid && !e.deleted).map((e) => [e.desc, e.amount, e.date, e.category, mapObj(e.paid), mapObj(e.owed), e.kind === 'settle' ? 1 : 0]);
-  const data = { id: gid, t: Date.now(), n: g.name, p: ids.map((id) => [state.people[id]?.name || '?', state.people[id]?.upi || '']), m: g.members.map((id) => ix[id]), e: ex, by: ix[state.me], c: g.cur || state.settings?.cur || '₹', r: (g.removed || []).filter((id) => id in ix).map((id) => ix[id]) };
+  const data = { id: gid, t: Date.now(), n: g.name, p: ids.map((id) => [state.people[id]?.name || '?', state.people[id]?.upi || '']), m: g.members.map((id) => ix[id]), e: ex, by: ix[state.me], c: g.cur || state.settings?.cur || '₹', r: (g.removed || []).filter((id) => id in ix).map((id) => ix[id]),
+    f: Object.entries(g.families || {}).filter(([id, h]) => id in ix && h in ix).map(([id, h]) => [ix[id], ix[h]]), w: Object.entries(g.weights || {}).filter(([id]) => id in ix).map(([id, n]) => [ix[id], n]) };
   return deflate(JSON.stringify(data));
 }
 export async function unpackGroup(code) {
@@ -44,7 +45,7 @@ export async function unpackGroup(code) {
     || !list(d.e, (x) => Array.isArray(x) && Number.isFinite(x[1]) && Number.isFinite(x[2]) && parts(x[4]) && parts(x[5]))) throw new Error('Bad link');
   // The currency goes into the page as it is, so only a known one is taken. Links made before it was sent have none.
   // Group id and time made: they tell a newer link for a group already here from the same one again.
-  return { ...d, id: typeof d.id === 'string' && ID.test(d.id) ? d.id : null, t: Number.isFinite(d.t) ? d.t : 0, n: String(d.n || 'Group'), c: [d.c, d.c + ' '].find((c) => CURS.has(c)) || null, r: d.r || [] };
+  return { ...d, id: typeof d.id === 'string' && ID.test(d.id) ? d.id : null, t: Number.isFinite(d.t) ? d.t : 0, n: String(d.n || 'Group'), c: [d.c, d.c + ' '].find((c) => CURS.has(c)) || null, r: d.r || [], f: list(d.f, (x) => Array.isArray(x) && who(x[0]) && who(x[1])) ? d.f : [], w: parts(d.w) ? d.w : [] };
 }
 
 export function groupSummaryText({ group, transfers, totals, name, cur, url }) {

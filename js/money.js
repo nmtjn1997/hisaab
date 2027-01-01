@@ -86,6 +86,12 @@ export function computeOwed(total, split) {
 
 export const sumVals = (o) => Object.values(o || {}).reduce((s, v) => s + v, 0);
 
+/** The same expense with every id replaced by `f(id)`, amounts of ids that become one added up. */
+export function foldExp(e, f) {
+  const sum = (o) => { const out = {}; for (const k in o) { const r = f(k); out[r] = (out[r] || 0) + o[k]; } return out; };
+  return { ...e, paid: sum(e.paid), owed: sum(e.owed) };
+}
+
 // Net per person: positive = should receive, negative = should pay.
 export function balances(expenses) {
   const b = {};

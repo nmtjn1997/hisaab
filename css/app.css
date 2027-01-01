@@ -462,3 +462,10 @@ main:focus { outline: none; }
 .sw-panel.far .right span { transform: translateX(18px) scale(1.12); }
 .sw-panel.far .left span { transform: translateX(-18px) scale(1.12); }
 .nav a[aria-label="Add expense"] { -webkit-touch-callout: none; -webkit-user-select: none; user-select: none; }
+
+/* Reload: how fresh the numbers are, and the sign while pulling down */
+.fresh { display: inline-flex; align-items: center; gap: 6px; min-height: 36px; border: 0; color: var(--text); font-family: inherit; cursor: pointer; }
+.fresh.w { color: var(--warn); }
+.fresh.on .i, .pull.on .i { animation: spin 0.8s linear infinite; }
+.pull { position: fixed; top: -44px; left: 50%; z-index: 60; display: flex; align-items: center; gap: 8px; padding: 8px 14px; border-radius: 99px; background: var(--surface-2); border: 1px solid var(--line); font-size: 13px; font-weight: 600; white-space: nowrap; pointer-events: none; }
+@supports (padding: env(safe-area-inset-top)) { .pull { margin-top: env(safe-area-inset-top); } }

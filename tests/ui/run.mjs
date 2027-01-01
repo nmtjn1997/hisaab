@@ -25,7 +25,7 @@ const T0 = 1700000000000;
 const person = (id, name) => ({ id, name, phone: '', upi: '', createdAt: T0, updatedAt: T0 });
 const named = (s, r = {}) => { for (const id in r) s.people[id].name = r[id]; return s; };
 const seed = (over = {}) => (over.newPhone ? { v: 1, me: null, people: {}, groups: {}, expenses: {}, comments: {}, history: {}, settings: { theme: 'dark', cur: '₹', persistAsked: true, flags: { telemetry: false } } } : over.bare ? { v: 1, me: 'me1', people: { me1: person('me1', over.meName || 'Namit') }, groups: {}, expenses: {}, comments: {}, history: {}, settings: { theme: 'dark', cur: '₹', persistAsked: true, flags: { telemetry: false } } } : {
-  v: 1, me: 'me1', lastGroup: 'g1', comments: {}, history: {},
+  v: 1, me: over.me || 'me1', lastGroup: 'g1', comments: {}, history: {},
   people: Object.fromEntries([['me1', 'Namit'], ['dee1', 'Deepak'], ['pri1', 'Priya'], ['rah1', 'Rahul']].map(([i, n]) => [i, person(i, n)])),
   groups: { g1: { id: 'g1', name: 'Goa', members: ['me1', 'dee1', 'pri1', 'rah1'], createdAt: T0, simplify: true, hue: 20, ...over.group }, ...over.groups },
   expenses: over.expenses || {}, settings: { theme: 'dark', cur: '₹', persistAsked: true, flags: { telemetry: false }, ...over.settings },
@@ -90,7 +90,7 @@ async function run(name, o, fn) {
     if (!/\/g\/\w+$/.test(new URL(q.url()).pathname) || !o.live) return route.abort();
     const b = q.postDataJSON();
     server.data = b.data ? mergeGroup(server.data, cleanGroup(b.data)) : server.data || cleanGroup(null);
-    await route.fulfill({ json: { data: server.data, hist: [], denied: [], roles: { me: { pid: 'me1', admin: true }, admins: ['me1'], pending: [] } }, headers: { 'Access-Control-Allow-Origin': '*' } });
+    await route.fulfill({ json: { data: server.data, hist: [], denied: [], roles: { me: { pid: 'me1', admin: !o.member }, admins: [o.member || 'me1'], pending: [] } }, headers: { 'Access-Control-Allow-Origin': '*' } });
   });
   const page = await ctx.newPage();
   page.setDefaultTimeout(5000);
@@ -734,7 +734,7 @@ t('file: a stopped scan does not promise to save a file the group does not keep'
 t('file: edit can take the file off, change of mind keeps it', { at: A, net: true }, async (h) => {
   await scanned(h); const { id, receiptId } = await saved(h); const btn = h.page.locator('[data-act=fileOff]');
   await goTo(h, `#/e/${id}/edit`); await btn.click(); assert.match(await h.page.locator('#kept').innerText(), /removed when you save/); await h.page.waitForTimeout(300); await btn.click();
-  let e = await saved(h); assert.equal(e.receiptId, receiptId); assert.equal(e.picOff, undefined); await billShown(h);
+  let e = await saved(h); assert.equal(e.receiptId, receiptId); assert.equal(e.picOff, undefined); await goTo(h, `#/e/${id}`); await billShown(h);
   await goTo(h, `#/e/${id}/edit`); await btn.click(); e = await saved(h);
   assert.deepEqual([e.receiptId ?? null, e.picOff], [null, receiptId]); assert.equal(await h.page.locator('#rimg').count(), 0); assert.deepEqual(await inStore(h), []);
   await goTo(h, `#/e/${id}/edit`); assert.equal(await btn.count(), 0);
@@ -1078,13 +1078,54 @@ t('link: two people with one name stay two people', { at: '#/people', bare: true
 });
 const trip = (names) => ({ id: 'gx', name: 'Diu', nameAt: 1, members: names.map((_, i) => 'r' + i), people: Object.fromEntries(names.map((name, i) => ['r' + i, { id: 'r' + i, name, updatedAt: 1 }])), expenses: { x1: { ...exp('x1', { r0: 9000 }, { r0: 4500, r1: 4500 }), gid: undefined, by: 'r0' } }, comments: {} });
 const joins = (names, o = {}) => ({ at: `#/join/gx~${'k'.repeat(24)}`, live: true, ready: '#join', remote: trip(names), ...o });
+// ---------- opening a link inside the app, reload, and back after saving ----------
+const exps = async (h) => Object.values((await h.state()).expenses);
+const LINK = `https://gethisaab.pages.dev/#/join/gx~${'k'.repeat(24)}`, hashOf = (h) => h.page.evaluate(() => location.hash), titleOf = (h) => h.page.locator('#top h1').innerText();
+const openSheetLink = async (h, text) => { await h.page.locator('[data-act=openLink]').first().click(); await h.page.locator('#lk').fill(text); await h.page.locator('#lko').click(); };
+t('link: the first page opens a pasted WhatsApp message, before any name', { newPhone: true, at: '#/welcome', ready: '.welcome', live: true, remote: trip(['Namit', 'Deepak']) }, async (h) => {
+  await openSheetLink(h, `Join "Goa" on Hisaab to add and see our shared expenses:\n${LINK}\nsee you`); await h.page.waitForSelector('#join');
+  await h.page.locator('#myname').fill('Himi'); await h.page.locator('#with [data-w=""]').click(); await h.page.locator('#join').click(); await h.tick(600); await h.page.waitForSelector('#nav a');
+  const s = await h.state(); assert.equal(s.people[s.me].name, 'Himi'); assert.ok(s.groups.gx); assert.match(await hashOf(h), /^#\/g\/gx/);
+});
+t('link: text without a group link says so and opens nothing', { bare: true, at: '#/groups' }, async (h) => { await openSheetLink(h, 'https://example.com/#/settings hello'); assert.match(await h.page.locator('#lkno').innerText(), /No group link/); assert.equal(await hashOf(h), '#/groups'); });
+t('link: the first page offers both ways in, and asks Google nothing by itself', { newPhone: true, at: '#/welcome', ready: '.welcome' }, async (h) => { const x = await h.page.locator('.welcome').innerText(); assert.match(x, /Continue without login/); assert.match(x, /Sign in with Google/); assert.match(x, /Open a group link/); assert.equal(await h.page.locator('script[src*=google]').count(), 0); });
+t('back: an expense added from the group goes back to the group, then out of it, never to the form', { at: '#/groups' }, async (h) => {
+  await h.page.locator('a[href="#/g/g1"]').first().click(); await h.tick(500); await h.page.locator('#nav a[aria-label="Add expense"]').click(); await h.page.waitForSelector('#smart'); await h.page.locator('#smart').fill('pizza 900'); await h.tick(2600);
+  await h.page.locator('#save').click(); await h.tick(800); assert.equal((await exps(h)).length, 1); assert.match(await hashOf(h), /^#\/g\/g1/);
+  await h.page.locator('[data-back]').click(); await h.tick(500); assert.equal(await hashOf(h), '#/groups');
+});
+t('back: an expense added from Home shows the group, and back is Home, also with the phone\'s own back', { at: '#/' }, async (h) => {
+  const add = async () => { await h.page.locator('#nav a[aria-label="Add expense"]').click(); await h.page.waitForSelector('#smart'); await h.page.locator('#smart').fill('pizza 900'); await h.tick(2600); await h.page.locator('#save').click(); await h.tick(800); assert.match(await hashOf(h), /^#\/g\/g1/); };
+  await add(); await h.page.locator('[data-back]').click(); await h.tick(500); assert.ok(['', '#/'].includes(await hashOf(h)));
+  await add(); await h.page.goBack(); await h.tick(500); assert.ok(['', '#/'].includes(await hashOf(h))); assert.equal((await exps(h)).length, 2);
+});
+t('back: a saved edit goes back to the expense, then to the group, and forward never opens the form', { expenses: { e1: exp('e1', { me1: 9000 }, { me1: 4500, dee1: 4500 }) } }, async (h) => {
+  await h.page.locator('a[href="#/e/e1"]').first().click(); await h.tick(500); await h.page.evaluate(() => { location.hash = '#/e/e1/edit'; }); await h.page.waitForSelector('#desc'); await h.page.locator('#desc').fill('Big lunch'); await h.tick(300); await h.page.locator('#save').click(); await h.tick(800);
+  assert.match(await hashOf(h), /^#\/e\/e1$/); await h.page.goForward().catch(() => {}); await h.tick(500); assert.doesNotMatch(await hashOf(h), /edit/); await h.page.goBack(); await h.tick(500);
+  await h.page.locator('[data-back]').click(); await h.tick(500); assert.match(await hashOf(h), /^#\/g\/g1/); assert.equal((await exps(h))[0].desc, 'Big lunch');
+});
+t('back: after a delete, back does not open the deleted expense', { at: '#/groups', expenses: { e1: exp('e1', { me1: 9000 }, { me1: 4500, dee1: 4500 }) } }, async (h) => {
+  await h.page.locator('a[href="#/g/g1"]').first().click(); await h.tick(500); await h.page.locator('a[href="#/e/e1"]').first().click(); await h.tick(500); await h.page.locator('[data-act=delExpense]').click(); await h.tick(800); assert.match(await hashOf(h), /^#\/g\/g1/);
+  await h.page.locator('[data-back]').click(); await h.tick(500); assert.equal(await hashOf(h), '#/groups');
+});
+const liveG = { live: { key: 'k'.repeat(24), map: {}, admin: true } };
+t('reload: the button brings a friend\'s new expense and says how fresh it is', { live: true, group: liveG, remote: { name: 'Goa', members: ['me1', 'dee1'], people: {}, expenses: {} } }, async (h) => {
+  await h.tick(3000); assert.match(await h.page.locator('#fresh').innerText(), /Updated \d+ s ago/);
+  const { gid: _g, ...e } = exp('far', { dee1: 5000 }, { me1: 2500, dee1: 2500 }); h.server.data.expenses.far = e; await h.page.locator('[data-act=reload]').click(); await h.tick(400); await h.page.waitForSelector('a[href="#/e/far"]');
+  assert.match(await h.page.locator('.toast').innerText(), /Up to date/);
+});
+t('reload: without a connection it says so, in the group and on Home', { group: { live: { ...liveG.live, syncedAt: T0 } } }, async (h) => {
+  await h.page.evaluate(() => Object.defineProperty(navigator, 'onLine', { get: () => false })); await h.page.locator('[data-act=reload]').click(); await h.page.getByText('You are offline').waitFor(); assert.match(await h.page.locator('#fresh').innerText(), /^Offline, last updated .*\d\d:\d\d$/);
+  await h.page.evaluate(() => { location.hash = '#/'; }); await h.tick(500); assert.match(await h.page.locator('#fresh').innerText(), /^Offline, last updated/);
+});
+t('reload: a phone without shared groups shows no reload button', { at: '#/' }, async (h) => { assert.equal(await h.page.locator('#fresh').count(), 0); });
 const inDiu = async (h) => { const s = await h.state(); return { me: s.me, names: s.groups.gx.members.map((id) => s.people[id].name).sort(), owe: s.expenses.x1.owed[s.me] }; };
 t('join: typing a name that is in the list asks if that is you, yes', joins(['Namit', 'Rahul'], { newPhone: true }), async (h) => {
   await h.page.fill('#myname', 'rahul'); await h.page.click('#join'); await h.page.locator('.sheet [data-ok]').click(); await h.page.waitForSelector('#nav a');
   const r = await inDiu(h); assert.deepEqual([r.names, r.owe], [['Namit', 'Rahul'], 4500]);
 });
 t('join: typing a name that is in the list asks if that is you, no', joins(['Namit', 'Rahul'], { newPhone: true }), async (h) => {
-  await h.page.fill('#myname', 'Rahul'); await h.page.click('#join'); await h.page.locator('.sheet [data-x]').click(); await h.page.waitForSelector('#nav a');
+  await h.page.fill('#myname', 'Rahul'); await h.page.click('#join'); await h.page.locator('.sheet [data-x]').click(); await h.page.locator('#with [data-w=""]').click(); await h.page.locator('#join').click(); await h.page.waitForSelector('#nav a');
   const r = await inDiu(h); assert.deepEqual([r.names, r.owe], [['Namit', 'Rahul', 'Rahul'], undefined]);
 });
 t('join: "Namit Jain" is offered as the Namit in the list', joins(['Rahul', 'Namit'], { bare: true, meName: 'Namit Jain' }), async (h) => {
@@ -1549,11 +1590,59 @@ t('fund: collect, spend from it, see what is left, undo', { at: '#/g/g1/balances
   await h.page.waitForSelector('#fundcard:has-text("₹17,000 left")');
   await h.page.getByText('Undo').click(); await h.page.waitForSelector('#fundcard:has-text("₹12,000 left")');
 });
+// Me and Priya are one family, Deepak and Rahul another.
+const FAM = { families: { pri1: 'me1', rah1: 'dee1' } }, lunch = exp('e1', { pri1: 80000 }, { me1: 40000, dee1: 40000 });
+t('family: an admin adds a partner, sees the result first, and every split has one row per family', { at: M, expenses: { e1: exp('e1', { dee1: 100000 }, { me1: 50000, dee1: 50000 }) } }, async (h) => {
+  await h.page.locator('[data-act=weights]').click(); await h.page.locator('#wn').fill('Himi'); await h.page.locator('#wa').click();
+  await h.page.locator('#wt select').last().selectOption({ label: 'with you' }); await h.page.locator('#wt [name=rah1]').selectOption({ label: 'with Deepak' }); await h.page.locator('#wt [name=pri1]').selectOption({ label: 'with Deepak' });
+  const note = await h.page.locator('#wp').innerText(); assert.match(note, /Your family ₹500, Deepak's family ₹500/); assert.match(note, /Your family owes ₹500, Deepak's family gets back ₹500|Deepak's family gets back ₹500, Your family owes ₹500/);
+  if (process.env.SHOT) await h.page.screenshot({ path: process.env.SHOT + '/family-sheet.png' });
+  await h.page.locator('#wt button.primary').click(); await h.tick(300);
+  const s = await h.state(), himi = Object.values(s.people).find((p) => p.name === 'Himi').id, f = s.groups.g1.families;
+  assert.deepEqual(f, { [himi]: 'me1', rah1: 'dee1', pri1: 'dee1' }); assert.ok(s.groups.g1.members.includes(himi)); assert.ok(s.groups.g1.metaAt > 0);
+  assert.match(await h.page.locator('#view').innerText(), /in your family/); assert.ok(await h.page.getByText('Send the link').isVisible());
+  if (process.env.SHOT) await h.page.screenshot({ path: process.env.SHOT + '/family-people.png' });
+  await h.page.goto(base + '#/add?g=g1'); await h.page.locator('#smart').fill('Himi paid 800 for lunch'); await h.tick(2600);
+  assert.equal(await h.page.locator('.split-row').count(), 2); assert.equal(await h.page.locator('[data-payer]').count(), 5); assert.match(await h.page.locator('#form').innerText(), /Your family/);
+  if (process.env.SHOT) await h.page.screenshot({ path: process.env.SHOT + '/family-form.png', fullPage: true });
+  await h.page.locator('#save').click(); await h.page.waitForSelector('[data-mic]');
+  const n = Object.values((await h.state()).expenses).find((e) => e.id !== 'e1'); assert.deepEqual(n.paid, { [himi]: 80000 }); assert.deepEqual(n.owed, { me1: 40000, dee1: 40000 });
+});
+t('family: on the phone of the partner it is one number everywhere, and nobody owes inside a family', { at: '#/', group: FAM, expenses: { e1: exp('e1', { me1: 100000 }, { pri1: 25000, me1: 25000, dee1: 50000 }), e2: exp('e2', { dee1: 20000 }, { pri1: 10000, rah1: 10000 }) }, me: 'pri1' }, async (h) => {
+  const s0 = await h.state(); const see = async (at, ...res) => { await goTo(h, at); await h.tick(400); const x = await h.page.locator('#view').innerText(); for (const re of res) assert.match(x, re, at); return x; };
+  assert.equal(s0.me, 'pri1');
+  await see('#/', /₹400/, /you and your family are owed/);
+  const b = await see('#/g/g1/balances', /Your family gets back/, /₹400/, /Deepak's family/); assert.doesNotMatch(b, /Rahul pays|pays Rahul/); assert.equal(await h.page.locator('[data-act=remind]').count(), 1);
+  if (process.env.SHOT) await h.page.screenshot({ path: process.env.SHOT + '/family-balances.png' });
+  await see('#/people', /Deepak[\s\S]*₹400/, /in your family/, /in Deepak's family/); await see('#/p/rah1', /All square/, /counted there/); await see('#/g/g1/report', /Namit's family/, /\+₹400/); await see('#/g/g1/insights', /Your family/); await see('#/stats', /₹600/);
+  await goTo(h, '#/g/g1/balances'); await h.page.locator('[data-act=toggleSimplify]').click(); await h.tick(300); assert.match(await h.page.locator('#view').innerText(), /₹400/); assert.doesNotMatch(await h.page.locator('.stack').innerText(), /Rahul/);
+});
+t('family: a payment by one partner settles it for both', { at: '#/g/g1/balances', group: FAM, expenses: { e1: lunch } }, async (h) => {
+  await h.page.locator('.stack [data-act=settle]').first().click(); await h.page.locator('#pf').selectOption('rah1'); await h.page.locator('#pa').click(); assert.match(await h.page.locator('#left').innerText(), /in full/); await h.page.locator('#ok').click(); await h.tick(400);
+  const pay = Object.values((await h.state()).expenses).find((e) => e.kind === 'settle'); assert.deepEqual([pay.paid, pay.amount], [{ rah1: 40000 }, 40000]); assert.match(await h.page.locator('#view').innerText(), /All settled up/);
+});
+t('family: the head leaves, the other one stands for the family and nothing moves', { at: M, group: { families: { rah1: 'dee1' }, weights: { dee1: 2 } }, expenses: { e1: exp('e1', { me1: 90000 }, { me1: 30000, dee1: 60000 }) } }, async (h) => {
+  await h.page.locator('[data-act=managePerson][data-id=dee1]').click(); await h.page.locator('[data-x=rm]').click(); await h.page.locator('.sheet [data-ok]').click(); await h.tick(500);
+  const g = (await h.state()).groups.g1; assert.deepEqual([g.families, g.weights, g.removed], [{ dee1: 'rah1' }, { rah1: 2 }, ['dee1']]);
+  await goTo(h, '#/g/g1/balances'); assert.match(await h.page.locator('.stack').innerText(), /Rahul[\s\S]*₹600/);
+});
+t('family: a new name on the plain link says who she is with, and is no extra share until an admin answers', joins(['Namit', 'Deepak'], { newPhone: true, member: 'r0' }), async (h) => {
+  await h.page.fill('#myname', 'Himi'); await h.page.click('#join'); await h.tick(300); assert.match(await hashOf(h), /join/); // not said yet
+  if (process.env.SHOT) await h.page.screenshot({ path: process.env.SHOT + '/family-join.png' });
+  await h.page.locator('#with [data-w=r0]').click(); await h.page.click('#join'); await h.page.waitForSelector('#nav a'); await h.tick(600);
+  const s = await h.state(); assert.deepEqual(s.groups.gx.live.asks, { [s.me]: 'r0' }); assert.match(await h.page.locator('#view').innerText(), /You said you are with Namit/);
+  await h.page.goto(base + '#/add?g=gx'); await h.page.locator('#smart').fill('lunch 800'); await h.tick(2600); await h.page.locator('#save').click(); await h.tick(800);
+  const n = (await exps(h)).find((e) => e.id !== 'x1'); assert.deepEqual([n.paid, n.owed], [{ [s.me]: 80000 }, { r0: 40000, r1: 40000 }]);
+});
+t('family: the admin answers with one tap', { group: { live: { ...liveG.live, asks: { rah1: 'me1' } } }, expenses: { e1: exp('e1', { rah1: 80000 }, { me1: 40000, dee1: 40000 }) } }, async (h) => {
+  assert.match(await h.page.locator('#view').innerText(), /Is Rahul with you\?/); await h.page.locator('[data-act=familyYes]').click(); await h.tick(500);
+  const g = (await h.state()).groups.g1; assert.deepEqual([g.families, g.live.asks], [{ rah1: 'me1' }, {}]); assert.deepEqual(g.live.pendingRoles?.asked || ['rah1'], ['rah1']); assert.match(await h.page.locator('.hero').innerText(), /Your family gets back\s*₹400/);
+});
 t('weights: Priya counts as 2 in new equal splits, old ones stay', { at: M, expenses: { e1: exp('e1', { me1: 120000 }, { me1: 60000, pri1: 60000 }) } }, async (h) => {
   await h.page.locator('[data-act=weights]').click();
   await h.page.locator('#wt [name=pri1]').selectOption('2');
   if (process.env.SHOT) await h.page.screenshot({ path: process.env.SHOT + '/weights-sheet.png' });
-  await h.page.locator('#wt button').click();
+  await h.page.locator('#wt button.primary').click();
   await h.page.waitForSelector('text=counts as 2');
   if (process.env.SHOT) await h.page.screenshot({ path: process.env.SHOT + '/weights-people.png' });
   await h.page.goto(base + '#/add?g=g1'); await h.page.locator('#smart').fill('dinner 1000 split with everyone');

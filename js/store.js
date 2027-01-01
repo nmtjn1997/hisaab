@@ -1,5 +1,5 @@
 // Local-first state: one JSON blob in localStorage, receipts as blobs in IndexedDB.
-import { balances, sumVals } from './money.js';
+import { balances, foldExp, sumVals } from './money.js';
 import { diffEntry } from './history.js';
 import { absorb } from './backup.js';
 
@@ -102,7 +102,7 @@ export function addGroup(name, memberIds = []) {
 // Removal is a list that travels with the group settings: a live group merges members from every
 // phone, so dropping an id from `members` alone would bring the person back on the next sync.
 const touch = (g) => { g.updatedAt = Date.now(); };
-/** Call after changing a group's currency, budget, dates, weights or files. */
+/** Call after changing a group's currency, budget, dates, weights, families or files. */
 export const settingsChanged = (g) => { g.metaAt = g.setAt = Math.max(Date.now(), (g.metaAt || 0) + 1); };
 export function removeMember(gid, id) {
   const g = state.groups[gid];
@@ -169,9 +169,39 @@ export function addComment(gid, eid, text) {
 export const commentsFor = (eid) => Object.values(state.comments || {}).filter((c) => c.eid === eid && !c.deleted).sort((a, b) => a.createdAt - b.createdAt);
 export function deleteComment(id) { const c = state.comments?.[id]; if (c) { c.deleted = true; c.updatedAt = stamp(c); save(); } }
 
-export const groupBalances = (gid) => balances(groupExpenses(gid));
+// ---------- families: several people, one party for money ----------
+// Entries keep the person who really paid. What a family owes or gets back is added up when it is read.
+/** Whose family this person is in: the head's id, or their own. */
+export const headOf = (gid, id) => state.groups[gid]?.families?.[id] || id;
+/** One id per family for what is shown: the head, or you for your own family, so "you owe" counts all of it. */
+export const partyOf = (gid, id) => { const h = headOf(gid, id); return h === headOf(gid, state.me) ? state.me : h; };
+/** An expense with each family as one party. */
+export const folded = (e) => (state.groups[e.gid]?.families ? foldExp(e, (id) => partyOf(e.gid, id)) : e);
+/** Take `id`, and whoever is in their family, into the family of `head`. Without a head: on their own. Changes the two maps. */
+export function joinFamily(families, weights, id, head) {
+  const to = head && (families[head] || head);
+  if (!to) { delete families[id]; return; }
+  if (to === id) return;
+  for (const k in families) if (families[k] === id) families[k] = to;
+  families[id] = to;
+  delete weights[id]; // the family counts as its head does
+}
+/** The head leaves: the next one still here stands for the family, which keeps its share and its balance. */
+export function newHead(gid, id) {
+  const g = state.groups[gid], rest = g.members.filter((m) => g.families?.[m] === id && !(g.removed || []).includes(m));
+  if (!rest.length) return;
+  const f = { ...g.families }, w = { ...g.weights };
+  for (const k in f) if (f[k] === id) f[k] = rest[0];
+  delete f[rest[0]]; f[id] = rest[0];
+  if (w[id]) w[rest[0]] = w[id]; else delete w[rest[0]];
+  delete w[id];
+  Object.assign(g, { families: f, weights: w });
+  settingsChanged(g);
+}
+
+export const groupBalances = (gid) => balances(groupExpenses(gid).map(folded));
 export function myTotals() {
-  const b = balances(allExpenses());
+  const b = balances(allExpenses().map(folded));
   return { net: b[state.me] || 0 };
 }
 export function spendOf(exps, pid) {

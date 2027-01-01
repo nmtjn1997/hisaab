@@ -1253,7 +1253,24 @@ function unevenShares(text, ctx) {
   }
   return null;
 }
+/**
+ * Read one expense. With `ctx.unit` (person -> the one who stands for their family) a family is one share:
+ * whoever of it is named takes its place, and its parts end on that one id. Who paid stays the person who paid.
+ */
 export function parseExpense(text, ctx) {
+  const { unit, ...c } = ctx;
+  if (!unit) return parseOne(text, c);
+  const here = ctx.members?.length ? ctx.members : [ctx.me], units = [...new Set(here.map(unit))];
+  const read = (by) => { const members = units.map((u) => by[u] || u); return { r: parseOne(text, { ...c, members }), members }; };
+  let by = { [unit(ctx.me)]: ctx.me }, { r, members } = read(by);
+  if (r.kind === 'settle') return r;
+  const named = Object.keys(r.split.parts).filter((id) => !members.includes(id) && units.includes(unit(id)));
+  if (named.length) { for (const id of named) by = { ...by, [unit(id)]: id }; r = read(by).r; }
+  const parts = {};
+  for (const id in r.split.parts) { const u = unit(id), v = r.split.parts[id]; parts[u] = r.split.mode === 'equal' ? Math.max(parts[u] || 0, v) : (parts[u] || 0) + v; }
+  return { ...r, split: { ...r.split, parts } };
+}
+function parseOne(text, ctx) {
   const { me } = ctx, members = ctx.members?.length ? ctx.members : [me];
   const as = standIns(heardText(text, ctx.people), ctx.people), { people } = as, hid = hideNames(as.text);
   text = fromHindi(hid.text);

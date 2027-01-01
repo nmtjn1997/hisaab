@@ -3,6 +3,7 @@
 // The same seed gives the same taps. After each tap: no page error, no "NaN" or "undefined" on
 // screen, a page that is not empty, and in every expense what was paid and owed adds up.
 //   BACK=1: Priya and Deepak start as removed from the group; lists each tap that brought one back.
+//   FAM=1: two couples in the group.
 //   PHONES=2: two admins tap in one shared group; after the last sync both must hold the same.
 //   OLD=<folder of the live version> gives the second phone that version, as in the days after a release.
 import http from 'node:http';
@@ -33,6 +34,7 @@ const state = {
 
 const TWO = process.env.PHONES === '2', BACK = !!process.env.BACK;
 if (BACK) Object.assign(state.groups.g1, { removed: ['pri1', 'dee1'], metaAt: T0 });
+if (process.env.FAM) Object.assign(state.groups.g1, { families: { pri1: 'me1', rah1: 'dee1' }, weights: { me1: 2 }, metaAt: T0, setAt: T0 });
 if (TWO) state.groups.g1.live = { key: 'k'.repeat(24), map: {}, admin: true };
 
 /** One step in the page; says what it did. */
