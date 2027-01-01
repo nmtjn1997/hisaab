@@ -1253,6 +1253,21 @@ function unevenShares(text, ctx) {
   }
   return null;
 }
+/** A family is one share, so "both families", "our family" and "Deepak ki family" are read as the person who stands for it. */
+function familySaid(text, here, { unit, people, me }) {
+  const first = (id) => (people.find((p) => p.id === id)?.name || '').split(' ')[0], many = [...new Set(here.map(unit))].filter((u) => here.filter((id) => unit(id) === u).length > 1);
+  const names = people.map((p) => p.name.split(' ')[0]).filter((n) => /^\p{L}[\p{L}\p{M}]+$/u.test(n)).join('|');
+  const whole = 'family(?!\\s+(?:pack|dinner|lunch|breakfast|room|ticket|pass|trip)|[\\p{L}\\p{M}])', start = '(^|[^\\p{L}\\p{M}])', swap = (re, by) => { text = text.replace(new RegExp(start + re, 'giu'), by); };
+  if (many.length === 2) swap('(?:for\\s+)?(?:both(?:\\s+of)?(?:\\s+the)?|dono|donon)\\s+(?:famil(?:y|ies)|couples?)(?:\\s+(?:ka|ke|ki))?(?![\\p{L}\\p{M}])', `$1for ${many.map((u) => (u === unit(me) ? 'me' : first(u))).join(' and ')}`);
+  const mine = `(?:my|our|hamari|humari|meri|apni)\\s+${whole}`;
+  swap(mine + '\\s+(?:ka|ki|ke)(?![\\p{L}\\p{M}])', '$1mera');
+  swap(mine + '\\s+ne(?![\\p{L}\\p{M}])', '$1maine');
+  swap(mine + '\\s+ko(?![\\p{L}\\p{M}])', '$1mujhe');
+  swap(mine + '(?=\\s+(?:had|paid|pays|owes?|gave|spent|took|ate|gets?)(?![\\p{L}\\p{M}]))', '$1I');
+  swap(mine, '$1me');
+  if (names) swap(`(${names})(?:['’]?s|\\s+ki)?\\s+${whole}`, '$1$2');
+  return text;
+}
 /**
  * Read one expense. With `ctx.unit` (person -> the one who stands for their family) a family is one share:
  * whoever of it is named takes its place, and its parts end on that one id. Who paid stays the person who paid.
@@ -1261,6 +1276,7 @@ export function parseExpense(text, ctx) {
   const { unit, ...c } = ctx;
   if (!unit) return parseOne(text, c);
   const here = ctx.members?.length ? ctx.members : [ctx.me], units = [...new Set(here.map(unit))];
+  if (units.length < here.length) text = familySaid(text, here, ctx);
   const read = (by) => { const members = units.map((u) => by[u] || u); return { r: parseOne(text, { ...c, members }), members }; };
   let by = { [unit(ctx.me)]: ctx.me }, { r, members } = read(by);
   if (r.kind === 'settle') return r;

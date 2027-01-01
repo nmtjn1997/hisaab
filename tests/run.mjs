@@ -1413,6 +1413,8 @@ t('a stay booking with its dates above the words check-in is read', () => {
       assert.deepEqual(read('pizza 900 paid by Himani split between Namit, Himi, Deepak and Himani', me)[2], { n: 45000, d: 45000 }, me);
       assert.deepEqual(read('lunch 1000, Himani had 300, rest everyone', me)[2], { d: 30000, n: 70000 }, me);
     }
+    for (const [text, paid, owed] of [["dinner 900, my family 300, Deepak's family 600", { n: 90000 }, { n: 30000, d: 60000 }], ['dinner 900, meri family ka 300 baaki Deepak ki family ka', { n: 90000 }, { n: 30000, d: 60000 }], ["Deepak's family owes me 500", { n: 50000 }, { d: 50000 }],
+      ['boat 900 both families', { n: 90000 }, { n: 45000, d: 45000 }], ["dinner 900 split between our family and Deepak's family", { n: 90000 }, { n: 45000, d: 45000 }], ['Deepak ki family ne 900 diye dinner ke', { d: 90000 }, { n: 45000, d: 45000 }], ['family pack ice cream 300 Deepak paid', { d: 30000 }, { n: 15000, d: 15000 }]]) assert.deepEqual(read(text).slice(1), [paid, owed], text);
     assert.deepEqual(read('cab 400 for me and Deepak', 'h')[2], { n: 20000, d: 20000 });
     assert.deepEqual(read('Himani gave Himi 500'), ['settle', { k: 50000 }, { h: 50000 }]);
   });
