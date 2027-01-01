@@ -1,6 +1,6 @@
 import * as S from './store.js';
-import { fundStatus, dueNudges, budgetStatus, fmt, computeOwed, allocate, sumVals, simplify, pairwise, balances, readAmount } from './money.js';
-import { parseExpense, plainFixes, findPeople, billWords, CATEGORIES, renameInText, correctName, fixSaid, phon, sayAgain, splitExpenses, sameSound } from './parse.js';
+import { fundStatus, dueNudges, budgetStatus, spendDays, fmt, computeOwed, allocate, sumVals, simplify, pairwise, balances, readAmount } from './money.js';
+import { parseExpense, loanDoubt, payerDoubt, otherMoney, categoryOf, billCategory, plainFixes, findPeople, billWords, CATEGORIES, renameInText, correctName, fixSaid, phon, sayAgain, splitExpenses, sameSound, splitNames } from './parse.js';
 import { icon, catIcon } from './icons.js';
 import * as Sync from './sync.js';
 import * as Push from './push.js';
@@ -8,10 +8,10 @@ import * as Acc from './account.js';
 import * as FX from './fx.js';
 import { initSwipe, onHold, swiping } from './swipe.js';
 import { createVoice } from './voice.js';
-import { searchAll, highlight } from './search.js';
+import { searchAll, highlight, plainQuery } from './search.js';
 import { describe as describeHist, revertPatch, FLAG_TEXT } from './history.js';
 import { initTelemetry, track, reportError } from './telemetry.js';
-import { dueRepeats, nextDate, repeatMoney, leftBy } from './repeat.js';
+import { dueRepeats, nextRepeat, repeatMoney, leftBy } from './repeat.js';
 import { FLAGS, FLAG_GROUPS, EXTRAS, loadFlagDefaults, flagDefault } from './flags.js';
 import { readTravel, comingUp, nightsOf, cityOf, tripName } from './travel.js';
 import { CURS } from './merge.js';
@@ -40,7 +40,9 @@ const av = (id, cls = '') => { const p = S.person(id); return `<span class="av $
 const avName = (name, cls = '') => `<span class="av ${cls}" style="--h:${hue(name)}" aria-hidden="true">${esc(initials(name))}</span>`;
 const MON = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
 const dayKey = (ts) => new Date(ts).toDateString();
-const fmtDate = (ts) => { const d = new Date(ts), t = new Date(); if (dayKey(ts) === dayKey(t)) return 'Today'; t.setDate(t.getDate() - 1); if (dayKey(ts) === dayKey(t)) return 'Yesterday'; return `${d.getDate()} ${MON[d.getMonth()]}${d.getFullYear() !== new Date().getFullYear() ? ' ' + d.getFullYear() : ''}`; };
+/** For what is sent or saved: "Today" would be wrong when it is read tomorrow. */
+const dateOnly = (ts) => { const d = new Date(ts); return `${d.getDate()} ${MON[d.getMonth()]}${d.getFullYear() !== new Date().getFullYear() ? ' ' + d.getFullYear() : ''}`; };
+const fmtDate = (ts) => { const d = new Date(ts), t = new Date(); if (dayKey(ts) === dayKey(t)) return 'Today'; t.setDate(t.getDate() - 1); if (dayKey(ts) === dayKey(t)) return 'Yesterday'; return dateOnly(ts); };
 const isoDate = (ts) => { const d = new Date(ts); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; };
 const go = (h) => { if (location.hash === '#' + h) render(); else location.hash = h; };
 const CAT_NAMES = { general: 'General', food: 'Food & drinks', groceries: 'Groceries', travel: 'Travel', fuel: 'Fuel', home: 'Home & bills', fun: 'Fun', shopping: 'Shopping', health: 'Health', settle: 'Settlement' };
@@ -77,7 +79,7 @@ function sheet(html, mount) {
   document.body.append(scrim, el);
   closeSheet = close;
   mount?.(el, close);
-  setTimeout(() => (el.querySelector('[autofocus]') || el.querySelector('button, input'))?.focus(), 60);
+  setTimeout(() => { if (!el.contains(document.activeElement)) (el.querySelector('[autofocus]') || el.querySelector('button, input'))?.focus(); }, 60);
   return close;
 }
 const busy = async (btn, fn) => {
@@ -85,9 +87,9 @@ const busy = async (btn, fn) => {
   btn.classList.add('busy');
   try { await fn(); } catch (e) { console.error(e); toast(e.message || 'Something went wrong'); } finally { btn.classList.remove('busy'); }
 };
-function confirmSheet(title, body, okLabel, onOk, danger = true) {
-  sheet(`<h3>${esc(title)}</h3><p class="muted">${esc(body)}</p><div class="btns" style="margin-top:18px"><button class="btn" data-x>Cancel</button><button class="btn ${danger ? 'danger' : 'primary'}" data-ok>${esc(okLabel)}</button></div>`, (el, close) => {
-    el.querySelector('[data-x]').onclick = close;
+function confirmSheet(title, body, okLabel, onOk, danger = true, no = 'Cancel', onNo) {
+  sheet(`<h3>${esc(title)}</h3><p class="muted">${esc(body)}</p><div class="btns" style="margin-top:18px"><button class="btn" data-x>${esc(no)}</button><button class="btn ${danger ? 'danger' : 'primary'}" data-ok>${esc(okLabel)}</button></div>`, (el, close) => {
+    el.querySelector('[data-x]').onclick = () => { close(); onNo?.(); };
     el.querySelector('[data-ok]').onclick = () => { close(); onOk(); };
   });
 }
@@ -112,16 +114,48 @@ const ADMIN_ONLY = 'Only group admins can do this';
 const owesIn = (gid) => (id) => !!st().groups[gid] && (S.groupBalances(gid)[id] || 0) < 0;
 const peopleArr = () => Object.values(st().people).filter((p) => !p.deleted).map((p) => (p.id === st().me ? { ...p, aliases: ['me'] } : p));
 function myGroupNet(gid) { return S.groupBalances(gid)[st().me] || 0; }
-function personNets() { return pairwise(S.allExpenses().filter(sameCur), st().me); }
+/** The same for every group, in one walk over the expenses: a list of 60 groups must not walk them 60 times. */
+function myNets() {
+  const me = st().me, out = {};
+  for (const e of Object.values(st().expenses)) if (!e.deleted) out[e.gid] = (out[e.gid] || 0) + (e.paid[me] || 0) - (e.owed[me] || 0);
+  return out;
+}
+// The same friend can be here twice: once from your own group and once from a live group they or others
+// made. `same` on the second record points to the first. It is a note on this phone: the groups keep their own ids.
+const rootOf = (id) => { const p = st().people[id], r = p?.same && st().people[p.same]; return r && !r.deleted ? r.id : id; };
+const idsOf = (id) => { const r = rootOf(id); return [r, ...Object.values(st().people).filter((p) => p.same && p.id !== r && !p.deleted && rootOf(p.id) === r).map((p) => p.id)]; };
+/** Which record of this friend a group knows. */
+const idIn = (gid, id) => { const p = payers(gid); return p.includes(id) ? id : idsOf(id).find((k) => p.includes(k)) || id; };
+/** Name as asked for, with a number and UPI ID from any record of this friend, their own first. */
+const contactOf = (id) => { const all = [id, ...idsOf(id).filter((k) => k !== id)].map((k) => S.person(k)); return { ...all[0], phone: all.map((p) => p.phone).find(Boolean) || '', upi: all.map((p) => p.upi).find(Boolean) || '' }; };
+/** Expenses with every friend under one id, for sums across groups. */
+function asOne(list) {
+  if (!Object.values(st().people).some((p) => p.same)) return list;
+  const f = (o) => { const out = {}; for (const k in o) { const r = rootOf(k); out[r] = (out[r] || 0) + o[k]; } return out; };
+  return list.map((e) => ({ ...e, paid: f(e.paid), owed: f(e.owed) }));
+}
+const homeExpenses = () => asOne(S.allExpenses().filter(sameCur));
+/** Another record that may be this friend: a matching name, and never both in one group. */
+function maybeSame(id) {
+  const p = st().people[id], mine = idsOf(id), inOne = (a, b) => Object.values(st().groups).some((g) => !g.deleted && g.members.includes(a) && g.members.includes(b));
+  return peopleArr().find((q) => q.id !== st().me && rootOf(q.id) === q.id && !mine.includes(q.id) && !(p.notSame || []).includes(q.id) && !(q.notSame || []).includes(id)
+    && sameName(p.name, [q]) && !mine.some((a) => idsOf(q.id).some((b) => inOne(a, b))));
+}
+// People to offer or to hear outside `members`: not the second record of a friend who is offered already.
+const peopleFor = (members = []) => {
+  const here = new Set(members), roots = new Set(members.map(rootOf));
+  return peopleArr().filter((p) => here.has(p.id) || p.id === st().me || (rootOf(p.id) === p.id && !roots.has(p.id)));
+};
+function personNets() { return pairwise(homeExpenses(), st().me); }
 // Balances in groups that use another currency, kept apart: {"$": {pid: net}}
 function otherNets() {
   const by = {};
   for (const e of S.allExpenses()) if (!sameCur(e)) (by[gcur(e.gid)] ||= []).push(e);
-  return Object.fromEntries(Object.entries(by).map(([c, ex]) => [c, pairwise(ex, st().me)]));
+  return Object.fromEntries(Object.entries(by).map(([c, ex]) => [c, pairwise(asOne(ex), st().me)]));
 }
 // What someone owes me (or I owe them), one amount per currency: [["₹", 10000], ["$", -500]]. Mine first.
-const netsWith = (id, home = personNets(), other = otherNets()) => [[cur(), home[id] || 0], ...Object.entries(other).map(([c, n]) => [c, n[id] || 0])].filter(([, n]) => n);
-function pairwiseInGroup(gid, other) { return pairwise(S.groupExpenses(gid), st().me)[other] || 0; }
+const netsWith = (id, home = personNets(), other = otherNets(), r = rootOf(id)) => [[cur(), home[r] || 0], ...Object.entries(other).map(([c, n]) => [c, n[r] || 0])].filter(([, n]) => n);
+function pairwiseInGroup(gid, other) { return pairwise(S.groupExpenses(gid), st().me)[idIn(gid, other)] || 0; }
 function transfersFor(gid) {
   const g = st().groups[gid];
   const b = S.groupBalances(gid);
@@ -209,13 +243,8 @@ function needsBackup() {
   const live = Object.values(st().groups).some((g) => g.live?.key && !g.deleted);
   return n >= 15 && !live && Date.now() - (st().settings.lastBackup || 0) > 30 * 864e5;
 }
-function nextAfter(e) {
-  let t = e.date;
-  for (let i = 0; i < 200 && t <= Date.now(); i++) t = nextDate(t, e.repeat.every);
-  return t;
-}
 function repeatNext(e, g) {
-  const at = nextAfter(e), left = leftBy(e, at, g).map((id) => esc(S.firstName(id))).join(' and ');
+  const at = nextRepeat(e, st().expenses), left = leftBy(e, at, g).map((id) => esc(S.firstName(id))).join(' and ');
   if (!repeatMoney(e, at, g)) return `${left} left the group, so no more are added. Add it once more with whoever pays now.`;
   return `Next one added on ${fmtDate(at)}${left ? `, without ${left}, who left the group` : ''}.`;
 }
@@ -226,7 +255,7 @@ function repeatNote(gid, id) {
   return [go.length ? `${names(go)}: from now on split between the others.` : '', stop.length ? `${names(stop)}: stops repeating, because they pay it.` : ''].filter(Boolean).join(' ');
 }
 // Add any repeating expenses that came due while the app was closed.
-function runRepeats() {
+function runRepeats(quiet) {
   const open = Object.fromEntries(Object.entries(st().expenses).filter(([, e]) => { const g = st().groups[e.gid]; return g && !g.deleted && !g.archived; }));
   const due = dueRepeats(open).map((d) => ({ ...d, money: repeatMoney(st().expenses[d.src], d.date, st().groups[st().expenses[d.src].gid]) })).filter((d) => d.money);
   if (!due.length) return;
@@ -235,6 +264,7 @@ function runRepeats() {
     const { id: _i, repeat: _r, receiptId: _rc, picOff: _po, text: _t, trip: _tr, createdAt: _c, updatedAt: _u, editedBy: _e, ...copy } = src;
     S.upsertExpense({ ...copy, ...d.money, id: d.id, date: d.date, repeatOf: d.src, by: src.by });
   }
+  if (quiet) return due.length;
   toast(due.length === 1 ? `Added ${st().expenses[due[0].id].desc} (repeats)` : `Added ${due.length} repeating expenses`);
   render();
 }
@@ -242,7 +272,7 @@ function budgetHTML(g, total) {
   if (!g.budget) return '';
   const b = budgetStatus({ budget: g.budget, spent: total, start: g.start, end: g.end });
   const color = b.over ? 'var(--neg)' : b.onTrack === false || b.pct >= 85 ? 'var(--warn)' : 'var(--pos)';
-  const line = b.over ? `${money(-b.left)} over budget` : b.daysLeft != null ? `${money(b.left)} left · ${b.daysLeft ? `${money(b.perDayLeft)} a day for ${b.daysLeft} day${b.daysLeft === 1 ? '' : 's'}` : 'trip over'}` : `${money(b.left)} left`;
+  const line = b.over ? `${money(-b.left)} over budget` : b.daysLeft != null ? `${money(b.left)} left · ${b.daysLeft ? `${money(b.perDayLeft)} a day for ${b.daysLeft} day${b.daysLeft === 1 ? '' : 's'}` : b.lastDay ? 'last day' : 'trip over'}` : `${money(b.left)} left`;
   return `<div class="budget" style="margin-top:14px">
     <div style="display:flex;justify-content:space-between;font-size:13px;font-weight:600;gap:8px"><span>Budget ${money(g.budget)}</span><span style="color:${color}">${b.pct}%</span></div>
     <div class="track" style="margin-top:6px;height:8px"><i style="width:${Math.min(100, b.pct)}%;background:${color}"></i></div>
@@ -250,7 +280,7 @@ function budgetHTML(g, total) {
 }
 /** One line for the weekly push: who owes the most, and how many others. Null when nobody owes me. */
 function nudgeText() {
-  const owe = dueNudges(personNets(), S.allExpenses().filter(sameCur), st().me, st().settings.reminded || {}).sort((a, b) => b.amount - a.amount);
+  const owe = dueNudges(personNets(), homeExpenses(), st().me, st().settings.reminded || {}).sort((a, b) => b.amount - a.amount);
   if (!owe.length) return null;
   return `${S.firstName(owe[0].pid)} owes you ${money(owe[0].amount)}${owe.length > 1 ? ` and ${owe.length - 1} more ${owe.length === 2 ? 'person owes' : 'people owe'} you` : ''}. Tap to remind.`;
 }
@@ -259,7 +289,7 @@ const PUSH_NOTE = { on: 'On. You get a ping when someone adds or changes an entr
 // "Time to nudge": people who have owed me for a week or more and were not reminded this week.
 function nudgeCard() {
   if (!flag('whatsapp')) return '';
-  const all = dueNudges(personNets(), S.allExpenses().filter(sameCur), st().me, st().settings.reminded || {});
+  const all = dueNudges(personNets(), homeExpenses(), st().me, st().settings.reminded || {});
   const due = all.filter((n) => n.due);
   if (!due.length) return '';
   const shown = due.slice(0, 3);
@@ -297,11 +327,11 @@ function listen(onText, gid, opts = {}) {
   };
   if (!SR) { toast('This browser cannot listen. Type it, or use the mic key on your keyboard.', { ms: 6000 }); typeInstead(); return; }
   const members = g && st().groups[g] ? memberList(g) : [st().me];
-  const ctx = () => ({ people: peopleArr(), members, me: st().me, weights: st().groups[g]?.weights, owes: owesIn(g) });
+  const ctx = () => ({ people: peopleFor(members), members, me: st().me, weights: st().groups[g]?.weights, owes: owesIn(g) });
   const parse = (t) => { try { return parseExpense(t, ctx()); } catch { return null; } };
   const check = (t) => { const all = splitExpenses(t.replace(RESET_RE, ''), ctx()), [first, ...next] = all, d = parse(first); next.unsure = all.unsure; return d && { ...d, next }; };
   // Between the engine's guesses, prefer one with an amount and people we know over new names.
-  const score = (t) => { const d = parse(t); return d ? (d.amount ? 2 : 0) + findPeople(t, peopleArr(), st().me, members).length - d.newNames.length : 0; };
+  const score = (t) => { const d = parse(t); return d ? (d.amount ? 2 : 0) + findPeople(t, peopleFor(members), st().me, members).length - d.newNames.length : 0; };
   const prevFocus = document.activeElement;
   const ov = document.createElement('div');
   ov.className = 'listen';
@@ -378,18 +408,21 @@ function listen(onText, gid, opts = {}) {
       hint.innerHTML = all ? askHTML({}, 'Done') : `<div class="ask">${icon('sparkle', 'sm')}<span>${left.length === res.length ? 'Say who had what: “pizza Deepak, beer me and Rahul, rest everyone”.' : `Still open: ${esc(left.slice(0, 3).join(', '))}${left.length > 3 ? '…' : ''}. Say who had them, or “rest everyone”.`}</span></div>`;
       return finishIn(!said ? 9000 : all ? 1800 : 4500);
     }
+    let extra = false;
     const d = said && !opts.live ? check(said) : null;
     const nameOf = (id) => (id.startsWith('new:') ? d?.newNames.find((n) => n.id === id)?.name || id.slice(4) : S.pname(id));
     const c = d ? checklist({ kind: d.kind, slots: d.slots, amount: d.amount, desc: d.desc, paid: d.paid, owedIds: d.amount != null ? Object.keys(computeOwed(d.amount, d.split)) : Object.keys(d.split.parts), split: d.split, date: d.date, newNames: d.newNames, nameOf }) : opts.live && (said || draft.text || draftAmount()) ? opts.live(said) : null;
     if (c) {
-      pills.innerHTML = c.html + nextHTML(d ? d.next : c.next, ctx()) + unsureHTML(d ? d.next.unsure : c.unsure);
+      const unused = d ? unusedIn(d, d.next, d.next.unsure, ctx()) : c.unused || [];
+      extra = unused.length > 0;
+      pills.innerHTML = c.html + nextHTML(d ? d.next : c.next, ctx()) + unsureHTML(d ? d.next.unsure : c.unsure) + moneyHTML(said || '', g, ' on the next screen') + (d?.next.length || c.next?.length ? '' : loanHTML(said, d || c.parsed, ctx().people, ' on the next screen') + payerHTML(said, d || c.parsed, ctx().people)) + unusedHTML(unused);
       popPills(ov, 'mic');
       if (said) hint.innerHTML = askHTML(c, 'Done') + `<p class="faint small" style="text-align:center;margin:10px 0 0">Wrong? Say “remove Priya”, “add Amit”, “actually 1500”, “paid by Deepak instead” or “scratch that”.</p>`;
     } else {
       pills.innerHTML = checklist({ slots: { what: 'assumed', amount: 'missing', paid: 'assumed', who: 'assumed', split: 'assumed' }, paid: { [st().me]: 0 }, owedIds: members, split: { mode: 'equal', parts: {} }, desc: '', nameOf: S.pname }).html;
     }
     // Everything said: stop quickly. Amount known: normal pause. Amount missing: give time to say it.
-    finishIn(!said ? 9000 : c?.allGreen && !draft?.id ? 1800 : c?.ready ? (flag('voiceQuickStop') ? 2500 : 3500) : 6500);
+    finishIn(!said ? 9000 : c?.allGreen && !extra && !draft?.id ? 1800 : c?.ready ? (flag('voiceQuickStop') ? 2500 : 3500) : 6500);
   };
   const begin = () => {
     clearTimeout(timer); ending = false;
@@ -642,7 +675,7 @@ function viewHome() {
   let get = 0, pay = 0;
   for (const k in nets) nets[k] > 0 ? (get += nets[k]) : (pay -= nets[k]);
   const net = get - pay;
-  const groups = S.groupList();
+  const groups = S.groupList(), byGroup = myNets();
   const recent = S.allExpenses().sort((a, b) => b.updatedAt - a.updatedAt).slice(0, 8);
   const name = S.person(me).name.split(' ')[0];
   const hr = new Date().getHours();
@@ -663,7 +696,7 @@ function viewHome() {
     ${quickBar('')}
     <div class="hints" ${flag('hints') ? '' : 'hidden'}>${EXAMPLES.map((x) => `<button class="hint" data-hint="${esc(x)}">${esc(x)}</button>`).join('')}</div>
     <h2 class="h2">Groups <a href="#/groups">See all</a></h2>
-    ${groups.length ? `<div class="list">${groups.slice(0, 5).map((g) => `<a class="row" href="#/g/${g.id}"><span class="av" style="--h:${g.hue}">${esc(initials(g.name))}</span><div class="main"><div class="t">${esc(g.name)}</div><div class="s">${memberList(g.id).length} people</div></div>${netLabel(myGroupNet(g.id))}</a>`).join('')}</div>`
+    ${groups.length ? `<div class="list">${groups.slice(0, 5).map((g) => `<a class="row" href="#/g/${g.id}"><span class="av" style="--h:${g.hue}">${esc(initials(g.name))}</span><div class="main"><div class="t">${esc(g.name)}</div><div class="s">${memberList(g.id).length} people</div></div>${netLabel(byGroup[g.id] || 0, 'settled up', gcur(g.id))}</a>`).join('')}</div>`
       : `<div class="card empty"><div class="art">${icon('users', 'lg')}</div><h3>No groups yet</h3><p>A trip, a flat, office lunch. Add names only, nobody needs to sign up.</p><button class="btn primary" data-act="newGroup">${icon('plus', 'sm')} New group</button></div>`}
     ${recent.length ? `<h2 class="h2">Recent</h2><div class="list">${recent.map((e) => expenseRow(e, true)).join('')}</div>` : ''}
     `,
@@ -672,20 +705,22 @@ function viewHome() {
 }
 
 function viewGroups() {
-  const groups = S.groupList();
+  const groups = S.groupList(), byGroup = myNets();
   const archived = Object.values(st().groups).filter((g) => g.archived && !g.deleted);
   return {
     tab: 'groups', title: 'Groups',
     actions: `<a class="icon-btn" href="#/search" aria-label="Search">${icon('search')}</a><button class="icon-btn" data-act="newGroup" aria-label="New group">${icon('plus')}</button>`,
-    html: groups.length ? `<div class="list" style="margin-top:8px">${groups.map((g) => `<a class="row" href="#/g/${g.id}"><span class="av" style="--h:${g.hue}">${esc(initials(g.name))}</span><div class="main"><div class="t">${esc(g.name)}</div><div class="s">${memberList(g.id).map((id) => esc(S.firstName(id))).join(', ')}</div></div>${netLabel(myGroupNet(g.id))}</a>`).join('')}</div>
+    html: groups.length ? `<div class="list" style="margin-top:8px">${groups.map((g) => `<a class="row" href="#/g/${g.id}"><span class="av" style="--h:${g.hue}">${esc(initials(g.name))}</span><div class="main"><div class="t">${esc(g.name)}</div><div class="s">${memberList(g.id).map((id) => esc(S.firstName(id))).join(', ')}</div></div>${netLabel(byGroup[g.id] || 0, 'settled up', gcur(g.id))}</a>`).join('')}</div>
       <button class="btn block" style="margin-top:14px" data-act="newGroup">${icon('plus', 'sm')} New group</button>
-      ${archived.length ? `<h2 class="h2">Archived</h2><div class="list">${archived.map((g) => `<a class="row" href="#/g/${g.id}"><span class="av" style="--h:${g.hue};opacity:.5">${esc(initials(g.name))}</span><div class="main"><div class="t">${esc(g.name)}</div></div>${netLabel(myGroupNet(g.id))}</a>`).join('')}</div>` : ''}`
+      ${archived.length ? `<h2 class="h2">Archived</h2><div class="list">${archived.map((g) => `<a class="row" href="#/g/${g.id}"><span class="av" style="--h:${g.hue};opacity:.5">${esc(initials(g.name))}</span><div class="main"><div class="t">${esc(g.name)}</div></div>${netLabel(byGroup[g.id] || 0, 'settled up', gcur(g.id))}</a>`).join('')}</div>` : ''}`
       : `<div class="card empty" style="margin-top:8px"><div class="art">${icon('users', 'lg')}</div><h3>Start a group</h3><p>Goa trip, flatmates, office chai fund…</p><button class="btn primary" data-act="newGroup">${icon('plus', 'sm')} New group</button></div>`,
   };
 }
 
+const typedNames = (v) => splitNames(v, S.person(st().me).name, peopleArr().map((p) => p.name));
+
 function newGroupSheet(onDone) {
-  const others = peopleArr().filter((p) => p.id !== st().me);
+  const others = peopleFor().filter((p) => p.id !== st().me);
   const picked = new Set();
   sheet(`<h3>New group</h3>
     <form id="ng">
@@ -693,15 +728,20 @@ function newGroupSheet(onDone) {
       <div class="field"><span>People</span>
         <div class="chips" id="ngc">${others.map((p) => `<button type="button" class="chip" aria-pressed="false" data-id="${p.id}">${av(p.id)}${esc(p.name)}</button>`).join('')}</div>
         <input class="input" name="add" style="margin-top:10px" placeholder="Add names: Rahul, Priya, Deepak" autocomplete="off">
-        <div class="faint small" style="margin:6px 2px 0">Just names. Add phone numbers later for WhatsApp reminders.</div>
+        <div class="faint small" id="ngn" style="margin:6px 2px 0" aria-live="polite">Just names. Add phone numbers later for WhatsApp reminders.</div>
       </div>
       <button class="btn primary block" type="submit">Create group</button>
     </form>`, (el, close) => {
     $$('#ngc .chip', el).forEach((c) => (c.onclick = () => { const on = c.getAttribute('aria-pressed') !== 'true'; c.setAttribute('aria-pressed', on); on ? picked.add(c.dataset.id) : picked.delete(c.dataset.id); }));
+    const note = $('#ngn', el), plain = note.textContent;
+    $('#ng', el).add.oninput = (e) => {
+      const l = typedNames(e.target.value), one = l.find((n) => n.split(' ').length > 2);
+      note.textContent = one ? `“${one}” is one person. Put commas between names.` : l.length ? `Adds ${l.length === 1 ? '1 person' : `${l.length} people`}: ${l.join(', ')}` : plain;
+    };
     $('#ng', el).onsubmit = (e) => {
       e.preventDefault();
       const f = e.target;
-      const ids = [...picked, ...f.add.value.split(/[,\n]+/).map((s) => s.trim()).filter(Boolean).map((n) => S.addPerson(n))];
+      const ids = [...picked, ...typedNames(f.add.value).map((n) => S.addPerson(n))];
       const gid = S.addGroup(f.n.value, ids);
       close();
       buzz();
@@ -764,13 +804,13 @@ function viewGroup(gid, tab = 'expenses') {
   } else {
     const ids = memberList(gid);
     const b = S.groupBalances(gid);
-    body = `<div class="list" style="margin-top:14px">${ids.map((id) => { const p = S.person(id); return `<div class="prow" ${swipePerson(gid, id)}><a class="row" href="#/p/${id}">${av(id)}<div class="main"><div class="t">${esc(S.pname(id))}${id === me ? ' <span class="faint small">(you)</span>' : ''}${isAdminPid(gid, id) ? ' <span class="tag a" style="font-size:11px;padding:2px 8px">Admin</span>' : ''}</div><div class="s">${countsAs(gid, id) > 1 ? `counts as ${countsAs(gid, id)} · ` : ''}${p.phone ? esc(p.phone) : 'no phone'}${p.upi ? ' · UPI ✓' : ''}</div></div><div class="end ${b[id] > 0 ? 'pos' : b[id] < 0 ? 'neg' : 'faint'}"><div class="v">${b[id] ? money(Math.abs(b[id])) : ''}</div></div></a>${personDots(gid, id)}</div>`; }).join('')}</div>
+    body = `<div class="list" style="margin-top:14px">${ids.map((id) => { const p = contactOf(id); return `<div class="prow" ${swipePerson(gid, id)}><a class="row" href="#/p/${id}">${av(id)}<div class="main"><div class="t">${esc(S.pname(id))}${id === me ? ' <span class="faint small">(you)</span>' : ''}${isAdminPid(gid, id) ? ' <span class="tag a" style="font-size:11px;padding:2px 8px">Admin</span>' : ''}</div><div class="s">${countsAs(gid, id) > 1 ? `counts as ${countsAs(gid, id)} · ` : ''}${p.phone ? esc(p.phone) : 'no phone'}${p.upi ? ' · UPI ✓' : ''}</div></div><div class="end ${b[id] > 0 ? 'pos' : b[id] < 0 ? 'neg' : 'faint'}"><div class="v">${b[id] ? money(Math.abs(b[id])) : ''}</div></div></a>${personDots(gid, id)}</div>`; }).join('')}</div>
       ${flag('weights') && isAdmin(gid) && ids.length > 1 ? `<p style="margin:10px 4px 0"><button class="link small" style="background:none;border:0;padding:8px 0;font:inherit;color:inherit;text-decoration:underline;cursor:pointer" data-act="weights" data-g="${gid}">Couple or family in this group?</button></p>` : ''}
       ${isAdmin(gid) ? `<form class="quick" id="addm" style="margin-top:14px"><input name="n" placeholder="Add people: Amit, Sneha" autocomplete="off" aria-label="Add people"><button class="mic" type="submit" aria-label="Add">${icon('plus')}</button></form>
-      <div class="chips" style="margin-top:10px">${peopleArr().filter((p) => !ids.includes(p.id)).slice(0, 12).map((p) => `<button class="chip new" data-act="addMember" data-g="${gid}" data-id="${p.id}">${av(p.id)}${esc(p.name)}</button>`).join('')}</div>
+      <div class="chips" style="margin-top:10px">${peopleFor(ids).filter((p) => !ids.includes(p.id)).slice(0, 12).map((p) => `<button class="chip new" data-act="addMember" data-g="${gid}" data-id="${p.id}">${av(p.id)}${esc(p.name)}</button>`).join('')}</div>
       ${hasContacts() ? `<button class="btn block" style="margin-top:10px" data-act="contactsToGroup" data-g="${gid}">${icon('phone', 'sm')} Add from contacts</button>` : ''}
       ${flag('liveGroups') && ids.length > 1 ? `<h2 class="h2">Invite to join</h2><p class="faint small" style="margin:-4px 4px 10px">They open the link, see every expense and can add their own. No sign-up.</p>
-      <div class="chips">${ids.filter((id) => id !== me).map((id) => `<button class="chip" data-act="invitePerson" data-g="${gid}" data-id="${id}">${av(id)}${esc(S.firstName(id))} ${icon(S.person(id).phone ? 'whatsapp' : 'share', 'sm')}</button>`).join('')}</div>` : ''}
+      <div class="chips">${ids.filter((id) => id !== me).map((id) => `<button class="chip" data-act="invitePerson" data-g="${gid}" data-id="${id}">${av(id)}${esc(S.firstName(id))} ${icon(contactOf(id).phone ? 'whatsapp' : 'share', 'sm')}</button>`).join('')}</div>` : ''}
       <button class="btn block" style="margin-top:16px" data-act="inviteGroup" data-g="${gid}">${icon('link', 'sm')} ${flag('liveGroups') ? 'Share the group link' : 'Share a copy of this group'}</button>
       <p class="faint small" style="margin:8px 4px">People do not need to join. Add names, track everything yourself, and share a summary or link when you want.</p>` : `<div class="note" style="margin-top:14px">${icon('user', 'sm')} You are a member. You can add expenses and edit your own. Admins (${(st().groups[gid].live?.admins || []).filter((p) => p !== st().me).map((p) => esc(S.firstName(p))).join(', ') || 'the creator'}) add or remove people and change older entries.</div>`}`;
   }
@@ -790,7 +830,7 @@ function viewGroup(gid, tab = 'expenses') {
       const gs = $('#gs', v);
       if (gs) { let t; gs.oninput = () => { clearTimeout(t); t = setTimeout(() => { history.replaceState(null, '', `#/g/${gid}${gs.value ? '?s=' + encodeURIComponent(gs.value) : ''}`); const pos = gs.selectionStart; render().then(() => { const n = $('#gs'); n?.focus(); n?.setSelectionRange(pos, pos); }); }, 200); }; }
       const am = $('#addm', v);
-      if (am) am.onsubmit = (e) => { e.preventDefault(); const names = am.n.value.split(/[,\n]+/).map((s) => s.trim()).filter(Boolean); names.forEach((n) => { S.addMember(gid, S.addPerson(n)); }); S.save(); render(); if (names.length) toast(`Added ${names.join(', ')}`); };
+      if (am) am.onsubmit = (e) => { e.preventDefault(); const typed = am.n.value.trim(), names = typedNames(typed); names.forEach((n) => { S.addMember(gid, S.addPerson(n)); }); S.save(); render(); if (names.length) toast(`Added ${names.join(', ')}`); else if (typed) toast('You are already in this group'); };
     },
   };
 }
@@ -801,8 +841,8 @@ const swipePerson = (gid, id) => (id !== st().me && flag('swipe') ? `data-swipe=
 
 function transferCard(t, gid) {
   const me = st().me;
-  const to = S.person(t.to), from = S.person(t.from);
-  const canUpi = flag('upi') && t.from === me && to.upi;
+  const to = contactOf(t.to);
+  const canUpi = flag('upi') && t.from === me && to.upi && gcur(gid) === '₹';
   return `<div class="card" style="padding:14px">
     <div style="display:flex;align-items:center;gap:10px">${av(t.from, 'sm')}<span class="small"><b>${esc(S.pname(t.from))}</b> ${t.from === me ? 'pay' : 'pays'} <b>${esc(S.pname(t.to))}</b></span><span style="flex:1"></span><b class="num" style="font:700 17px var(--display)">${money(t.amount)}</b></div>
     <div class="btns" style="margin-top:12px">
@@ -810,11 +850,11 @@ function transferCard(t, gid) {
       ${t.from !== me && flag('whatsapp') ? `<button class="btn sm" data-act="remind" data-from="${t.from}" data-to="${t.to}" data-amt="${t.amount}" data-g="${gid}">${icon('bell', 'sm')} Remind</button>` : ''}
       <button class="btn sm ${canUpi ? '' : 'primary'}" data-act="settle" data-from="${t.from}" data-to="${t.to}" data-amt="${t.amount}" data-g="${gid}">${icon('plus', 'sm')} Record payment</button>
     </div>
-    ${t.from !== me && !from.phone ? '' : ''}
   </div>`;
 }
 
-function insightsHTML(exps, { gid, mine } = {}) {
+// `all` is the same list without the chosen range, for the months next to it.
+function insightsHTML(exps, { gid, mine, all = exps, from } = {}) {
   const me = st().me;
   if (!exps.length) return `<div class="empty"><div class="art">${icon('chart', 'lg')}</div><h3>Nothing to analyse yet</h3><p>Add a few expenses and the patterns show up here.</p></div>`;
   const val = (e) => (mine ? e.owed[me] || 0 : e.amount);
@@ -823,27 +863,28 @@ function insightsHTML(exps, { gid, mine } = {}) {
   exps.forEach((e) => (byCat[e.category] = (byCat[e.category] || 0) + val(e)));
   const cats = Object.entries(byCat).filter(([, v]) => v > 0).sort((a, b) => b[1] - a[1]);
   const months = [];
-  const now = new Date();
+  const mk = (t) => { const d = new Date(t); return d.getFullYear() * 12 + d.getMonth(); }, newest = Math.max(...all.map((e) => e.date));
+  const old = mk(newest) < mk(Date.now()) - 5, now = new Date(old ? newest : Date.now());
   for (let i = 5; i >= 0; i--) { const d = new Date(now.getFullYear(), now.getMonth() - i, 1); months.push([d.getFullYear() * 12 + d.getMonth(), MON[d.getMonth()], 0]); }
-  exps.forEach((e) => { const d = new Date(e.date); const k = d.getFullYear() * 12 + d.getMonth(); const m = months.find((x) => x[0] === k); if (m) m[2] += val(e); });
+  all.forEach((e) => { const k = mk(e.date); const m = months.find((x) => x[0] === k); if (m) m[2] += val(e); });
   const maxM = Math.max(...months.map((m) => m[2]), 1);
-  const thisM = months[5][2], lastM = months[4][2];
-  const top = [...exps].sort((a, b) => val(b) - val(a)).slice(0, 3);
+  const thisM = old ? 0 : months[5][2], lastM = old ? 0 : months[4][2];
+  const top = exps.filter((e) => val(e) > 0).sort((a, b) => val(b) - val(a)).slice(0, 3);
   let people = '';
   if (gid) {
-    const ids = memberList(gid);
+    const ids = [...new Set([...memberList(gid), ...exps.flatMap((e) => [...Object.keys(e.paid), ...Object.keys(e.owed)])])]; // people who left too, so it adds up
     const rows = ids.map((id) => ({ id, ...S.spendOf(exps, id) })).sort((a, b) => b.paid - a.paid);
     const maxP = Math.max(...rows.map((r) => Math.max(r.paid, r.share)), 1);
     people = `<h2 class="h2">Paid vs share</h2><div class="card bars">${rows.map((r) => `<div class="bar-row"><div class="lbl"><span>${esc(S.pname(r.id))}</span><span class="muted num small">paid ${money(r.paid)} · share ${money(r.share)}</span></div><div class="track"><i style="width:${(r.paid / maxP) * 100}%"></i></div><div class="track" style="margin-top:4px;height:6px"><i style="width:${(r.share / maxP) * 100}%;background:var(--info)"></i></div></div>`).join('')}<div class="faint small">Green: paid. Blue: their share.</div></div>`;
   }
-  const avgDay = (() => { const first = Math.min(...exps.map((e) => e.date)); const days = Math.max(1, Math.ceil((Date.now() - first) / 864e5)); return Math.round(total / days); })();
+  const g = st().groups[gid], avgDay = Math.round(total / spendDays(exps.map((e) => e.date), { start: g?.start, end: g?.end, from, toLast: !!gid }));
   return `<div class="stat-grid" style="margin-top:14px">
       <div class="card"><div class="muted small">${mine ? 'Your share' : 'Total'}</div><div style="font:800 22px var(--display)" class="num">${money(total)}</div></div>
-      <div class="card"><div class="muted small">This month</div><div style="font:800 22px var(--display)" class="num">${money(thisM)}</div><div class="small ${thisM > lastM ? 'neg' : 'pos'}">${lastM ? (thisM >= lastM ? '▲ ' : '▼ ') + Math.abs(Math.round(((thisM - lastM) / lastM) * 100)) + '% vs last' : 'first month'}</div></div>
+      <div class="card"><div class="muted small">This month</div><div style="font:800 22px var(--display)" class="num">${money(thisM)}</div><div class="small ${!lastM ? 'faint' : thisM > lastM ? 'neg' : 'pos'}">${lastM ? (thisM >= lastM ? '▲ ' : '▼ ') + Math.abs(Math.round(((thisM - lastM) / lastM) * 100)) + '% vs last' : all.some((e) => mk(e.date) < mk(Date.now())) ? 'none last month' : 'first month'}</div></div>
       <div class="card"><div class="muted small">Per day</div><div style="font:800 22px var(--display)" class="num">${money(avgDay)}</div></div>
       <div class="card"><div class="muted small">Expenses</div><div style="font:800 22px var(--display)" class="num">${exps.length}</div></div>
     </div>
-    <h2 class="h2">Last 6 months</h2>
+    <h2 class="h2">${old ? `6 months to ${MON[now.getMonth()]} ${now.getFullYear()}` : 'Last 6 months'}</h2>
     <div class="card"><div class="cols">${months.map((m) => `<div class="c" title="${money(m[2])}"><span class="num" style="font-size:10px">${m[2] ? fmt(m[2], '').replace(/\.\d+$/, '') : ''}</span><i style="height:${(m[2] / maxM) * 100}%"></i>${m[1]}</div>`).join('')}</div></div>
     <h2 class="h2">By category</h2>
     <div class="card bars">${cats.map(([c, v]) => `<div class="bar-row"><div class="lbl"><span style="display:flex;gap:8px;align-items:center">${catIcon(c)} ${esc(CAT_NAMES[c] || c)}</span><span class="num">${money(v)} <span class="faint">${Math.round((v / total) * 100)}%</span></span></div><div class="track"><i style="width:${(v / cats[0][1]) * 100}%"></i></div></div>`).join('')}</div>
@@ -870,10 +911,11 @@ function viewSearch() {
           return;
         }
         const r = searchAll(st(), term);
-        const hl = (t) => highlight(t, term, esc);
+        r.people = [...new Set(r.people.map((p) => rootOf(p.id)))].map((id) => S.person(id));
+        const hl = (t) => highlight(t, plainQuery(term), esc);
         const none = !r.people.length && !r.groups.length && !r.expenses.length;
         box.innerHTML = none ? `<div class="empty"><div class="art">${icon('search', 'lg')}</div><h3>Nothing for “${esc(term)}”</h3><p>Try fewer words, a person's name, or an amount.</p></div>` : `
-          ${r.groups.length ? `<h2 class="h2">Groups</h2><div class="list">${r.groups.map((g) => `<a class="row" href="#/g/${g.id}"><span class="av" style="--h:${g.hue}">${esc(initials(g.name))}</span><div class="main"><div class="t">${hl(g.name)}</div><div class="s">${memberList(g.id).length} people</div></div>${netLabel(myGroupNet(g.id))}</a>`).join('')}</div>` : ''}
+          ${r.groups.length ? `<h2 class="h2">Groups</h2><div class="list">${r.groups.map((g) => `<a class="row" href="#/g/${g.id}"><span class="av" style="--h:${g.hue}">${esc(initials(g.name))}</span><div class="main"><div class="t">${hl(g.name)}</div><div class="s">${memberList(g.id).length} people</div></div>${netLabel(myGroupNet(g.id), 'settled up', gcur(g.id))}</a>`).join('')}</div>` : ''}
           ${r.people.length ? `<h2 class="h2">People</h2><div class="list">${r.people.map((p) => `<a class="row" href="#/p/${p.id}">${av(p.id)}<div class="main"><div class="t">${hl(p.name)}${p.id === st().me ? ' <span class="faint small">(you)</span>' : ''}</div></div></a>`).join('')}</div>` : ''}
           ${r.expenses.length ? `<h2 class="h2">Expenses <span class="faint small">${r.total > r.expenses.length ? `${r.expenses.length} of ${r.total}` : r.total}</span></h2><div class="list">${r.expenses.map((e) => expenseRow(e, true).replace(`<div class="t">${esc(e.desc)}`, `<div class="t">${hl(e.desc)}`)).join('')}</div>` : ''}`;
       };
@@ -895,22 +937,23 @@ function viewStats() {
   const range = Q.get('r') || 'all';
   const since = range === 'month' ? new Date(new Date().getFullYear(), new Date().getMonth(), 1).getTime() : range === '3m' ? Date.now() - 92 * 864e5 : 0;
   const me = st().me;
-  const exps = S.allExpenses().filter((e) => sameCur(e) && e.kind !== 'settle' && e.date >= since && (me in e.owed || me in e.paid));
+  const mine = S.allExpenses().filter((e) => e.kind !== 'settle' && (me in e.owed || me in e.paid)), all = mine.filter(sameCur), exps = all.filter((e) => e.date >= since);
+  const apart = [...new Set(mine.filter((e) => !sameCur(e)).map((e) => gcur(e.gid).trim()))];
   const byGroup = {};
   exps.forEach((e) => (byGroup[e.gid] = (byGroup[e.gid] || 0) + (e.owed[me] || 0)));
   const gs = Object.entries(byGroup).sort((a, b) => b[1] - a[1]);
   return {
     tab: 'stats', title: 'Insights',
     html: `<nav class="seg" aria-label="Range">${[['month', 'This month'], ['3m', '3 months'], ['all', 'All time']].map(([k, l]) => `<a href="#/stats?r=${k}" ${range === k ? 'aria-current="page"' : ''}>${l}</a>`).join('')}</nav>
-      <p class="faint small" style="margin:10px 4px 0">Counts only your share of each bill, so a ₹3000 dinner split 3 ways is ₹1000 here.</p>
-      ${insightsHTML(exps, { mine: true })}
+      <p class="faint small" style="margin:10px 4px 0">Counts only your share of each bill, so a ₹3000 dinner split 3 ways is ₹1000 here.${apart.length ? ` Groups in ${esc(apart.join(', '))} are not in it; each has its own Insights tab.` : ''}</p>
+      ${insightsHTML(exps, { mine: true, all, from: Math.max(since, Math.min(...all.map((e) => e.date))) })}
       ${gs.length ? `<h2 class="h2">By group</h2><div class="card bars">${gs.map(([g, v]) => `<div class="bar-row"><div class="lbl"><span>${esc(st().groups[g]?.name)}</span><span class="num">${money(v)}</span></div><div class="track"><i style="width:${(v / gs[0][1]) * 100}%"></i></div></div>`).join('')}</div>` : ''}`,
   };
 }
 
 function viewPeople() {
   const nets = personNets(), others = otherNets();
-  const ps = peopleArr().filter((p) => p.id !== st().me).sort((a, b) => Math.abs(nets[b.id] || 0) - Math.abs(nets[a.id] || 0) || a.name.localeCompare(b.name));
+  const ps = peopleFor().filter((p) => p.id !== st().me).sort((a, b) => Math.abs(nets[b.id] || 0) - Math.abs(nets[a.id] || 0) || a.name.localeCompare(b.name));
   return {
     tab: 'people', title: 'People',
     actions: `<button class="icon-btn" data-act="newPerson" aria-label="Add person">${icon('plus')}</button>`,
@@ -919,15 +962,16 @@ function viewPeople() {
   };
 }
 
-function viewPerson(id) {
-  const p = st().people[id];
-  if (!p) return null;
+function viewPerson(any) {
+  if (!st().people[any]) return null;
+  const id = rootOf(any), all = idsOf(id), p = contactOf(id), twin = id === st().me ? null : maybeSame(id);
+  const where = (k) => S.groupList().filter((g) => g.members.includes(k)).map((g) => g.name).slice(0, 2).join(', ');
   const me = st().me;
   const isMe = id === me;
   const net = personNets()[id] || 0, nets = netsWith(id);
-  const groups = S.groupList().filter((g) => g.members.includes(id));
+  const groups = S.groupList().filter((g) => all.some((k) => g.members.includes(k)));
   const shared = isMe ? [] : groups.filter((g) => g.members.includes(me)).map((g) => ({ g, n: pairwiseInGroup(g.id, id) })).filter((x) => x.n);
-  const exps = S.allExpenses().filter((e) => id in e.paid || id in e.owed).sort((a, b) => b.date - a.date).slice(0, 20);
+  const exps = S.allExpenses().filter((e) => all.some((k) => k in e.paid || k in e.owed)).sort((a, b) => b.date - a.date).slice(0, 20);
   return {
     tab: 'people', title: p.name, back: '/people',
     actions: `<button class="icon-btn" data-act="editPerson" data-id="${id}" aria-label="Edit">${icon('edit')}</button>`,
@@ -937,19 +981,21 @@ function viewPerson(id) {
         <div class="muted small">${[p.phone, p.upi].filter(Boolean).map(esc).join(' · ') || (isMe ? 'Add your UPI ID so friends can pay you' : 'Add a phone number for WhatsApp reminders')}</div>
         ${isMe ? '' : (nets.length ? nets : [[cur(), 0]]).map(([c, n]) => `<div class="big ${n > 0 ? 'pos' : n < 0 ? 'neg' : ''}" style="margin-top:12px;font-size:34px">${n ? esc(fmt(Math.abs(n), c)) : 'All square'}</div><div class="muted small">${n > 0 ? `${esc(p.name.split(' ')[0])} owes you` : n < 0 ? `you owe ${esc(p.name.split(' ')[0])}` : ''}</div>`).join('')}
         ${!isMe && nets.length ? `<div class="btns" style="margin-top:14px">
-          ${net < 0 && p.upi && flag('upi') ? `<a class="btn primary" href="${esc(upiLink({ upi: p.upi, name: p.name, amount: -net }))}">${icon('wallet', 'sm')} Pay UPI</a>` : ''}
+          ${net < 0 && p.upi && flag('upi') && cur() === '₹' ? `<a class="btn primary" href="${esc(upiLink({ upi: p.upi, name: p.name, amount: -net }))}">${icon('wallet', 'sm')} Pay UPI</a>` : ''}
           ${nets.some(([, n]) => n > 0) && flag('whatsapp') ? `<button class="btn" data-act="remindPerson" data-id="${id}">${icon('bell', 'sm')} Remind</button>` : ''}
           <button class="btn ${net < 0 && p.upi ? '' : 'primary'}" data-act="settleAll" data-id="${id}">${icon('check', 'sm')} Settle in full</button></div>` : ''}
         ${!isMe && groups.some((g) => g.members.includes(me)) ? `<button class="btn block" style="margin-top:10px" data-act="payPerson" data-id="${id}">${icon('plus', 'sm')} Record a payment</button>` : ''}
         ${isMe ? `<button class="btn" style="margin-top:12px" data-act="editPerson" data-id="${id}">${icon('edit', 'sm')} Edit profile & UPI</button>` : ''}
       </section>
+      ${twin ? `<div class="note" style="margin-top:12px;align-items:center;flex-wrap:wrap"><span style="flex:1;min-width:180px">There is another ${esc(twin.name)}${where(twin.id) ? ` in ${esc(where(twin.id))}` : ''}. Is that the same person?</span><button class="btn sm" data-act="notSame" data-id="${id}" data-b="${twin.id}">No</button><button class="btn sm primary" data-act="samePerson" data-id="${id}" data-b="${twin.id}">Yes, same</button></div>` : ''}
+      ${all.length > 1 ? `<p class="faint small" style="margin:10px 4px 0">Counted together with ${all.slice(1).map((k) => `${esc(S.person(k).name)}${where(k) ? ` in ${esc(where(k))}` : ''}`).join(' and ')}. <button class="link small" style="background:none;border:0;padding:8px 0;font:inherit;color:inherit;text-decoration:underline;cursor:pointer" data-act="splitPerson" data-id="${id}">Separate them</button></p>` : ''}
       ${shared.length ? `<h2 class="h2">By group</h2><div class="list">${shared.map(({ g, n }) => `<a class="row" href="#/g/${g.id}/balances"><span class="av" style="--h:${g.hue}">${esc(initials(g.name))}</span><div class="main"><div class="t">${esc(g.name)}</div></div>${netLabel(n, 'settled up', gcur(g.id))}</a>`).join('')}</div>` : ''}
       ${exps.length ? `<h2 class="h2">Activity</h2><div class="list">${exps.map((e) => expenseRow(e, true)).join('')}</div>` : ''}`,
   };
 }
 
 function personSheet(id, onDone) {
-  const p = id ? st().people[id] : { name: '', phone: '', upi: '' };
+  const { phone, upi: upiWas } = id ? contactOf(id) : { phone: '', upi: '' }, p = { name: id ? st().people[id].name : '', phone, upi: upiWas };
   sheet(`<h3>${id ? 'Edit ' + esc(p.name) : 'Add person'}</h3>
     <form id="pf">
       <label class="field"><span>Name</span><input class="input" name="name" required maxlength="40" value="${esc(p.name)}" autofocus></label>
@@ -964,29 +1010,35 @@ function personSheet(id, onDone) {
       if (upi && !/^[\w.\-]{2,}@[a-z][a-z0-9.]{1,}$/i.test(upi)) { toast('That UPI ID looks wrong (like name@bank)'); return; }
       const data = { name: f.name.value.trim().slice(0, 40), phone: f.phone.value.replace(/[^\d+]/g, '').slice(0, 15), upi };
       let pid = id;
-      if (id) Object.assign(st().people[id], data, { updatedAt: Date.now() }); else pid = S.addPerson(data.name, data);
+      if (id) {
+        const now = Date.now();
+        Object.assign(st().people[id], { name: data.name, updatedAt: now });
+        // Both records of a friend get what changed, else an old number or UPI ID would still show.
+        for (const k of idsOf(id)) { if (upi !== p.upi) Object.assign(st().people[k], { upi, updatedAt: now }); if (data.phone !== p.phone) S.own(k, { phone: data.phone }); }
+      } else { pid = S.addPerson(data.name, data); if (data.phone) S.own(pid, { phone: data.phone }); }
       S.save();
       close();
       onDone ? onDone(pid) : render();
     };
     el.querySelector('[data-del]')?.addEventListener('click', () => {
-      const name = S.firstName(id);
-      const mine = Object.values(st().groups).filter((g) => !g.deleted && g.members.includes(id));
-      const open = mine.find((g) => S.groupBalances(g.id)[id]);
+      const name = S.firstName(id), all = idsOf(id), knows = (gid, k) => memberList(gid).includes(k);
+      const mine = Object.values(st().groups).filter((g) => !g.deleted && all.some((k) => g.members.includes(k)));
+      const due = (g) => { const b = S.groupBalances(g.id); return all.map((k) => b[k]).find(Boolean); }, open = mine.find(due);
       if (open) {
-        const n = S.groupBalances(open.id)[id];
+        const n = due(open);
         confirmSheet(`Settle up with ${name} first`, `${name} still ${n > 0 ? 'gets back' : 'owes'} ${fmt(Math.abs(n), gcur(open.id))} in ${open.name}. Record the payment there, then delete.`, 'Open balances', () => go(`/g/${open.id}/balances`), false);
         return;
       }
-      const locked = mine.find((g) => !isAdmin(g.id) && memberList(g.id).includes(id));
+      const locked = mine.find((g) => !isAdmin(g.id) && all.some((k) => knows(g.id, k)));
       if (locked) { toast(`Only an admin of ${locked.name} can remove ${name}`); return; }
       confirmSheet(`Delete ${S.pname(id)}?`, 'They leave all your groups. Old expenses keep their name.', 'Delete', () => {
-        const from = mine.filter((g) => memberList(g.id).includes(id)).map((g) => g.id);
-        from.forEach((gid) => dropMember(gid, id));
-        Object.assign(st().people[id], { deleted: true, updatedAt: Date.now() });
+        const from = mine.flatMap((g) => all.filter((k) => knows(g.id, k)).map((k) => [g.id, k]));
+        const mark = (deleted) => { for (const k of all) Object.assign(st().people[k], { deleted, updatedAt: Date.now() }); };
+        from.forEach(([gid, k]) => dropMember(gid, k));
+        mark(true);
         S.save();
         go('/people');
-        toast(`${name} deleted`, { action: 'Undo', onAction: () => { Object.assign(st().people[id], { deleted: false, updatedAt: Date.now() }); from.forEach((gid) => S.addMember(gid, id)); S.save(); render(); } });
+        toast(`${name} deleted`, { action: 'Undo', onAction: () => { mark(false); from.forEach(([gid, k]) => S.addMember(gid, k)); S.save(); render(); } });
       });
     });
   });
@@ -1310,10 +1362,10 @@ const draftList = (o) => checklist({ kind: draft.kind, repeat: draft.repeat, slo
 function tryOut(change) {
   const real = draft;
   draft = { ...real, touched: { ...real.touched } };
-  try { change(); return { ...draftList(), heard: draft.parsed?.heard, next: draft.next, unsure: draft.unsure }; } finally { draft = real; }
+  try { change(); return { ...draftList(), heard: draft.parsed?.heard, parsed: draft.parsed, next: draft.next, unsure: draft.unsure, unused: draft.touched.amount || draft.items ? [] : unusedIn(draft.parsed, draft.next, draft.unsure, parseCtx()) }; } finally { draft = real; }
 }
 
-const billCtx = () => ({ people: peopleArr(), me: st().me, members: draftMembers().filter((x) => !x.startsWith('new:')) });
+const billCtx = () => ({ people: peopleFor(draftMembers()), me: st().me, members: draftMembers().filter((x) => !x.startsWith('new:')) });
 // Said or typed about an itemised bill: who had what goes to the lines, the rest to the expense.
 function tellBill(t) {
   const r = billWords(t, draft.items, billCtx());
@@ -1332,7 +1384,7 @@ function applyParse() {
   if (!t) return;
   draft.next = next; draft.unsure = all.unsure || [];
   const members = draft.gid ? memberList(draft.gid) : [st().me];
-  const r = parseExpense(t, { people: peopleArr(), members, me: st().me, weights: st().groups[draft.gid]?.weights, owes: owesIn(draft.gid), base: draft.base });
+  const r = parseExpense(t, { people: peopleFor(members), members, me: st().me, weights: st().groups[draft.gid]?.weights, owes: owesIn(draft.gid), base: draft.base });
   // "paid by Rahul" about an amount that was scanned or typed by hand, or is still to come.
   if (r.amount == null && r.payers.length) r.paid = paidWith(r, t);
   draft.parsed = r; draft.seen = draft.text;
@@ -1341,7 +1393,7 @@ function applyParse() {
   if (!draft.id && !draft.touched.paid && !draft.touched.split && !draft.items) draft.kind = r.kind;
   if (!draft.touched.amount && r.amount != null) draft.amount = String(r.amount / 100);
   if (!draft.touched.desc && (r.slots.what === 'ok' || !draft.desc || draft.scan?.stage !== 'done')) draft.desc = r.desc; // the bill's own name stays until another is said
-  if (!draft.touched.category) draft.category = r.category;
+  if (!draft.touched.category) draft.category = myCat(draft.desc) || (draft.touched.desc ? categoryOf(draft.desc) : r.category === 'general' ? draft.fileCat || r.category : r.category);
   if (!draft.touched.date) draft.date = r.date;
   if (!draft.touched.repeat) draft.repeat = r.repeat;
   if (!draft.touched.paid) { draft.paid = { ...r.paid }; draft.multiPay = Object.keys(r.paid).length > 1 || (r.amount != null && sumVals(r.paid) !== r.amount); if (!Object.keys(draft.paid).length) draft.paid = { [st().me]: 0 }; }
@@ -1353,6 +1405,13 @@ function applyParse() {
   draft.newPeople = [...r.newNames, ...known.filter((n) => on.has(n.id) && !r.newNames.some((x) => x.id === n.id))];
 }
 
+// The category you picked by hand for a name is used for that name from then on. Kept on this phone.
+const catKey = (desc) => (desc || '').trim().toLowerCase();
+const myCat = (desc) => new Map(st().settings.cats || []).get(catKey(desc));
+function keepCat(desc, category) {
+  const k = catKey(desc); if (!k) return;
+  st().settings.cats = [...(st().settings.cats || []).filter(([x]) => x !== k), [k, category]].slice(-200);
+}
 const draftOf = (editing) => ({ ...newDraft(editing.gid), trip: editing.trip ? clone(editing.trip) : null, repeat: editing.repeat && !editing.repeat.until ? editing.repeat.every : null, repeatOf: editing.repeatOf, id: editing.id, kind: editing.kind, text: editing.text || '', desc: editing.desc, amount: String(editing.amount / 100), date: editing.date, category: editing.category, paid: { ...editing.paid }, multiPay: Object.keys(editing.paid).length > 1, split: editing.split ? JSON.parse(JSON.stringify(editing.split)) : { mode: 'exact', parts: { ...editing.owed } }, items: editing.items ? JSON.parse(JSON.stringify(editing.items)) : null, note: editing.note || '', receiptId: editing.receiptId || null, touched: { amount: 1, desc: 1, category: 1, date: 1, paid: 1, split: 1, repeat: 1 }, seen: editing.text || '' });
 function viewAdd(editId) {
   const editing = editId ? st().expenses[editId] : null;
@@ -1422,7 +1481,7 @@ function viewAdd(editId) {
 }
 
 let commitT;
-const parseCtx = () => ({ people: peopleArr(), members: draft.gid ? memberList(draft.gid) : [st().me], me: st().me, weights: st().groups[draft.gid]?.weights, owes: owesIn(draft.gid), base: draft.base });
+const parseCtx = () => ({ people: peopleFor(draft.gid ? memberList(draft.gid) : []), members: draft.gid ? memberList(draft.gid) : [st().me], me: st().me, weights: st().groups[draft.gid]?.weights, owes: owesIn(draft.gid), base: draft.base });
 // While typing: pills follow every keystroke, the form waits until you pause.
 function previewTyping() {
   if (!draft.pending) return;
@@ -1485,9 +1544,15 @@ function heardChips(heard) {
 }
 const cap = (w) => String(w).replace(/\b\p{L}/gu, (c) => c.toUpperCase());
 
-const nextHTML = (next, ctx = parseCtx(), button = false) => (next?.length ? `<div class="ask next"><span style="flex:1">Then: ${next.map((t) => { const r = parseExpense(t, ctx); return `${esc(r.desc)} ${money(r.amount)}`; }).join(', ')}</span>${button ? '<button class="btn sm" data-act="oneExpense">It is one expense</button>' : ''}</div>` : '');
+const nextHTML = (next, ctx = parseCtx(), button = false) => (next?.length ? `<div class="ask next"><span style="flex:1">Then: ${next.map((t) => { const r = parseExpense(t, ctx), who = (o) => { const id = Object.keys(o)[0]; return id === st().me ? 'You' : r.newNames.find((n) => n.id === id)?.name || S.firstName(id); }; return r.kind === 'settle' ? esc(`${who(r.paid)} paid ${who(r.split.parts).replace('You', 'you')} ${money(r.amount)}`) : `${esc(r.desc)} ${money(r.amount)}`; }).join(', ')}</span>${button ? '<button class="btn sm" data-act="oneExpense">It is one expense</button>' : ''}</div>` : '');
 // An amount next to a word the app does not know: a thing, or somebody new. Never dropped without saying so.
 const unsureHTML = (list, button) => (list?.length ? `<div class="ask next"><span style="flex:1">Not counted: ${list.map(esc).join(', ')}</span>${button ? '<button class="btn sm" data-act="countToo">Add as its own</button>' : ''}</div>` : '');
+// An amount that was heard but explains nothing in what will be saved.
+const moneyHTML = (said, gid, where = ' below') => { const c = gcur(gid), other = otherMoney(said, c); return other ? `<div class="ask next"><span style="flex:1">You said ${other}, but this group is in ${esc(c.trim())}. Type the amount in ${esc(c.trim())}${where}.</span></div>` : ''; };
+const loanHTML = (said, r, people, where = ' below') => (loanDoubt(said, r, people) ? `<div class="ask next"><span style="flex:1">Is this a loan? Check who gave the money and who owes it${where}.</span></div>` : '');
+const payerHTML = (said, r, people, button) => { const p = payerDoubt(said, r, people), who = p && esc(cap(p.name)); return p ? `<div class="ask next"><span style="flex:1">Did ${who} pay?${button ? '' : ` Say “${who} paid”.`}</span>${button ? `<button class="btn sm" data-act="theyPaid">${who} paid</button>` : ''}</div>` : ''; };
+const unusedIn = (r, next, unsure, ctx) => (r ? [...(r.unused || []), ...(next || []).flatMap((t) => parseExpense(t, ctx).unused)].filter((v) => !(unsure || []).some((t) => t.includes(String(v)))) : []);
+const unusedHTML = (list) => (list.length ? `<div class="ask next"><span style="flex:1">Heard ${list.map((v) => money(Math.round(v * 100))).join(' and ')} too, but it is not in this expense. Add it separately.</span></div>` : '');
 function renderPreview() {
   if (draft) viewCur = gcur(draft.gid);
   const pv = $('#pv');
@@ -1501,7 +1566,7 @@ function renderPreview() {
   }
   if (!draft.text.trim() && !draft.scan && !draft.touched.amount) { pv.innerHTML = `<span class="faint small">Also works: “70-30”, “except Priya”, “Priya had 300”, “Rahul owes me 200”, “maine 500 diye”.</span>`; return; }
   const c = draftList({ jump: true });
-  pv.innerHTML = c.html + nextHTML(draft.next, parseCtx(), true) + unsureHTML(draft.unsure, true) + heardChips(draft.parsed?.heard) + askHTML(c);
+  pv.innerHTML = c.html + nextHTML(draft.next, parseCtx(), true) + unsureHTML(draft.unsure, true) + (draft.touched.paid || draft.touched.split || draft.next?.length ? '' : loanHTML(draft.text, draft.parsed, parseCtx().people) + payerHTML(draft.text, draft.parsed, parseCtx().people, true)) + (draft.touched.amount || draft.items ? '' : moneyHTML(draft.text, draft.gid) + unusedHTML(unusedIn(draft.parsed, draft.next, draft.unsure, parseCtx()))) + heardChips(draft.parsed?.heard) + askHTML(c);
   bindFixNames(pv);
   popPills(pv, 'draft');
   $$('[data-jump]', pv).forEach((el) => (el.onclick = el.onkeydown = (e) => {
@@ -1525,7 +1590,7 @@ function renderForm() {
   const groups = S.groupList();
   const payer = Object.keys(draft.paid)[0];
   const sm = draft.split.mode;
-  const modes = [['equal', 'Equal'], ['exact', '₹'], ['percent', '%'], ['shares', draft.trip?.kind === 'stay' ? 'Nights' : 'Shares']].concat(draft.items ? [['items', 'Items']] : []);
+  const modes = [['equal', 'Equal'], ['exact', esc(gcur(draft.gid).trim())], ['percent', '%'], ['shares', draft.trip?.kind === 'stay' ? 'Nights' : 'Shares']].concat(draft.items ? [['items', 'Items']] : []);
   const isSettle = draft.kind === 'settle';
   f.innerHTML = `
     <div class="card" style="margin-top:14px">
@@ -1616,7 +1681,11 @@ function bindForm(f) {
     softUpdate();
   };
   const desc = $('#desc', f);
-  if (desc) desc.oninput = () => { draft.desc = desc.value; draft.touched.desc = 1; renderSave(); };
+  if (desc) desc.oninput = () => {
+    draft.desc = desc.value; draft.touched.desc = 1;
+    if (!draft.touched.category) { draft.category = myCat(draft.desc) || categoryOf(draft.desc); $$('[data-cat]', f).forEach((x) => x.setAttribute('aria-pressed', x.dataset.cat === draft.category)); }
+    renderSave();
+  };
   $('#note', f)?.addEventListener('input', (e) => (draft.note = e.target.value));
   $('#dt', f).onchange = (e) => { if (e.target.value) { draft.date = new Date(e.target.value + 'T12:00:00').getTime(); draft.touched.date = 1; renderPreview(); } };
   $('#grp', f).onchange = (e) => {
@@ -1624,7 +1693,7 @@ function bindForm(f) {
     switchGroup(e.target.value);
   };
   $$('[data-rep]', f).forEach((b) => (b.onclick = () => { draft.repeat = b.dataset.rep || null; draft.touched.repeat = 1; renderForm(); renderPreview(); }));
-  $$('[data-cat]', f).forEach((b) => (b.onclick = () => { draft.category = b.dataset.cat; draft.touched.category = 1; $$('[data-cat]', f).forEach((x) => x.setAttribute('aria-pressed', x === b)); }));
+  $$('[data-cat]', f).forEach((b) => (b.onclick = () => { draft.category = b.dataset.cat; draft.touched.category = 1; draft.pickedCat = 1; $$('[data-cat]', f).forEach((x) => x.setAttribute('aria-pressed', x === b)); }));
   $$('[data-payer]', f).forEach((b) => (b.onclick = () => { draft.paid = { [b.dataset.payer]: 0 }; draft.touched.paid = 1; buzz(); rerender(); }));
   $$('[data-pay]', f).forEach((i) => (i.oninput = () => { draft.paid[i.dataset.pay] = readAmount(i.value); draft.touched.paid = 1; softUpdate(); }));
   $$('[data-settleto]', f).forEach((b) => (b.onclick = () => { draft.split = { mode: 'exact', parts: { [b.dataset.settleto]: draftAmount() } }; rerender(); }));
@@ -1804,10 +1873,16 @@ async function scanFile(file) {
 }
 function fillBill(r) {
   if (!draft.id) draft.trip = null; // a ticket picked before this bill no longer counts
+  // What an earlier file filled in goes with it.
+  if (draft.fileDesc && draft.desc === draft.fileDesc && !draft.touched.desc) draft.desc = '';
+  if (draft.fileCat && draft.category === draft.fileCat && !draft.pickedCat) { draft.category = 'general'; delete draft.touched.category; }
   const ms = draftMembers();
   draft.items = r.items.map((it) => ({ ...it, who: [...ms] }));
   if (r.total && !draft.touched.amount) { draft.amount = String(r.total / 100); draft.base = r.total / 100; }
   if (!draft.touched.desc) draft.desc = draft.desc || (r.merchant ? titleCase(r.merchant) : 'Bill');
+  draft.fileDesc = draft.desc;
+  draft.fileCat = myCat(draft.desc) || billCategory(draft.desc, r.items.map((i) => i.name));
+  if (!draft.touched.category && draft.category === 'general') draft.category = draft.fileCat;
   if (r.date && !draft.touched.date) { draft.date = r.date; draft.touched.date = 1; }
   draft.split = r.items.length ? { mode: 'items', parts: {} } : draft.split;
   track(r.items.length ? 'scan_ok' : 'scan_empty');
@@ -1818,7 +1893,8 @@ function fillTravel(t, text, bill) {
   draft.trip = t.trip;
   if (t.total && !draft.touched.amount) { draft.amount = String(t.total / 100); draft.base = t.total / 100; }
   if (!draft.touched.desc) draft.desc = t.desc || (t.trip.kind === 'stay' ? 'Hotel' : 'Flight');
-  if (!draft.touched.category) { draft.category = 'travel'; draft.touched.category = 1; }
+  draft.fileDesc = draft.desc;
+  if (!draft.touched.category) { draft.category = draft.fileCat = 'travel'; draft.touched.category = 1; }
   // The expense is dated when it was paid; the travel dates live in the details.
   if (t.booked && t.booked <= Date.now() && !draft.touched.date) { draft.date = t.booked; draft.touched.date = 1; }
   // Names on a ticket say who flew.
@@ -1897,6 +1973,18 @@ function twin() {
   return total ? S.groupExpenses(draft.gid).find((e) => e.kind !== 'settle' && !e.repeatOf && e.amount === total && Math.abs(e.date - draft.date) < 36 * 36e5) : null;
 }
 
+// Undo of an expense just added: also the copies it filled in, and the people who came with it unless something else uses them.
+function undoAdd(id, gid, joined, knew) {
+  for (const e of Object.values(st().expenses)) if ((e.id === id || e.repeatOf === id) && !e.deleted) S.softDelete(e.id);
+  const inForm = draft ? [...Object.keys(draft.paid), ...Object.keys(draft.split.parts)] : [];
+  for (const p of joined) {
+    if (inForm.includes(p) || !isAdmin(gid) || S.groupExpenses(gid).some((e) => p in e.paid || p in e.owed)) continue;
+    dropMember(gid, p);
+    if (!knew.has(p)) Object.assign(st().people[p], { deleted: true, updatedAt: Date.now() });
+  }
+  S.save();
+}
+
 // While an expense is saved, and until the next page is drawn, the form takes no taps.
 const hold = (on) => { const v = $('#view'); v.inert = on; v.style.pointerEvents = on ? 'none' : ''; };
 async function saveDraft(btn) {
@@ -1906,7 +1994,7 @@ async function saveDraft(btn) {
   await busy(btn, async () => {
     const total = draftAmount();
     // create new people the parser found, and add everyone involved to the group
-    const map = {};
+    const map = {}, knew = new Set(Object.keys(st().people)), before = memberList(draft.gid);
     for (const n of draft.newPeople) map[n.id] = S.addPerson(n.name);
     const fix = (o) => Object.fromEntries(Object.entries(o).map(([k, v]) => [map[k] || k, v]));
     const paid = fix(draftPaid());
@@ -1924,10 +2012,11 @@ async function saveDraft(btn) {
     }
     const split = draft.kind === 'settle' ? { mode: 'exact', parts: owed } : draft.split.mode === 'items' ? { mode: 'items', parts: {} } : { mode: draft.split.mode, parts: fix(draft.split.parts) };
     const items = draft.split.mode === 'items' && draft.items ? draft.items.map((it) => ({ ...it, who: it.who.map((w) => map[w] || w) })) : null;
-    const id = S.upsertExpense({ id: draft.id, gid: draft.gid, kind: draft.kind || 'expense', text: pieces()[0] || undefined, desc: (draft.desc || CAT_NAMES[draft.category] || 'Expense').trim().slice(0, 80), amount: total, date: draft.date, category: draft.kind === 'settle' ? 'settle' : draft.category, paid, owed, split, items, note: draft.note.trim(), trip: draft.trip || (st().expenses[draft.id]?.trip === undefined ? undefined : null), receiptId, ...(had && had !== receiptId ? { picOff: had } : {}), ...(draft.repeatOf ? {} : { repeat: draft.repeat ? { every: draft.repeat } : null }) });
+    const id = S.upsertExpense({ id: draft.id, gid: draft.gid, kind: draft.kind || 'expense', text: pieces()[0] || undefined, desc: (draft.desc || CAT_NAMES[draft.category] || 'Expense').trim().slice(0, 80), amount: total, date: draft.date, category: draft.kind === 'settle' ? 'settle' : draft.category, paid, owed, split, items, note: draft.note.trim(), trip: draft.trip || (st().expenses[draft.id]?.trip === undefined ? undefined : null), receiptId, ...(had && had !== receiptId ? { picOff: had } : {}), ...(was?.deleted ? { deleted: false } : {}), ...(draft.repeatOf ? {} : { repeat: draft.repeat ? { every: draft.repeat } : null }) });
+    if (draft.pickedCat && draft.kind !== 'settle') { keepCat(draft.desc, draft.category); S.save(); }
     if (sent) queuePhoto(draft.gid, sent);
     if (had && had !== receiptId) S.dropReceipt(had).catch(() => {});
-    if (draft.repeat) setTimeout(runRepeats, 50);
+    const filled = draft.repeat ? runRepeats(true) : 0;
     S.flush();
     buzz();
     const wasEdit = !!draft.id;
@@ -1938,7 +2027,8 @@ async function saveDraft(btn) {
     draft = null;
     if (next.length) { draft = { ...newDraft(gid), key, any, text: next.join(', ') }; applyParse(); render(); scrollTo(0, 0); }
     else go(wasEdit ? '/e/' + id : '/g/' + gid);
-    toast((wasEdit ? 'Saved' : next.length ? `Added. Now ${draft.desc}` : 'Added') + noPhoto, { ms: noPhoto ? 8000 : 4000, action: wasEdit ? null : 'Undo', onAction: () => { S.softDelete(id); render(); } });
+    const joined = memberList(gid).filter((x) => !before.includes(x));
+    toast((wasEdit ? was.deleted ? 'Saved. It had been deleted, so it is back' : 'Saved' : next.length ? `Added. Now ${draft.kind === 'settle' ? 'the payment' : draft.desc}` : 'Added') + (filled ? `, and ${filled} earlier one${filled === 1 ? '' : 's'} up to today` : '') + noPhoto, { ms: noPhoto ? 8000 : 4000, action: wasEdit ? null : 'Undo', onAction: () => { undoAdd(id, gid, joined, knew); render(); } });
   }).finally(() => { if (draft) hold(false); });
 }
 
@@ -1953,7 +2043,7 @@ function viewReport(gid) {
   const tr = transfersFor(gid);
   // Someone removed still paid or ate, so without them the columns would not add up to the total.
   const ids = [...new Set([...memberList(gid), ...exps.flatMap((e) => [...Object.keys(e.paid), ...Object.keys(e.owed)])])];
-  const range = exps.length ? `${fmtDate(exps[0].date)} to ${fmtDate(exps[exps.length - 1].date)}` : '';
+  const range = exps.length ? `${dateOnly(exps[0].date)} to ${dateOnly(exps[exps.length - 1].date)}` : '';
   const th = 'style="text-align:left;padding:8px 6px;border-bottom:1px solid var(--line);font-size:12px;color:var(--muted)"';
   const td = 'style="padding:8px 6px;border-bottom:1px solid var(--line);font-size:14px;vertical-align:top"';
   return {
@@ -1963,13 +2053,13 @@ function viewReport(gid) {
       <div class="card">
         <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:10px"><div><div style="font:800 26px var(--display)">${esc(g.name)}</div><div class="muted small">${range ? esc(range) + ' · ' : ''}${real.length} expense${real.length === 1 ? '' : 's'} · ${ids.length} people</div></div><div style="text-align:right"><div class="muted small">Total spent</div><div style="font:800 22px var(--display)">${money(total)}</div></div></div>
         <h2 class="h2">Who pays whom</h2>
-        ${tr.length ? tr.map((t) => `<div style="display:flex;justify-content:space-between;padding:6px 0;border-bottom:1px dashed var(--line)"><span><b>${esc(S.pname(t.from, false))}</b> → <b>${esc(S.pname(t.to, false))}</b>${S.person(t.to).upi ? ` <span class="faint small">(UPI ${esc(S.person(t.to).upi)})</span>` : ''}</span><b class="num">${money(t.amount)}</b></div>`).join('') : '<p class="muted">All settled up.</p>'}
+        ${tr.length ? tr.map((t) => `<div style="display:flex;justify-content:space-between;gap:12px;padding:6px 0;border-bottom:1px dashed var(--line)"><span style="min-width:0;overflow-wrap:anywhere"><b>${esc(S.pname(t.from, false))}</b> → <b>${esc(S.pname(t.to, false))}</b>${contactOf(t.to).upi && gcur(gid) === '₹' ? ` <span class="faint small">(UPI ${esc(contactOf(t.to).upi)})</span>` : ''}</span><b class="num">${money(t.amount)}</b></div>`).join('') : '<p class="muted">All settled up.</p>'}
         <h2 class="h2">Per person</h2>
-        <table style="width:100%;border-collapse:collapse"><tr><th ${th}>Name</th><th ${th}>Paid</th><th ${th}>Share</th><th ${th}>Balance</th></tr>
-        ${ids.map((id) => { const s = S.spendOf(real, id); return `<tr><td ${td}>${esc(S.pname(id, false))}</td><td ${td} class="num">${money(s.paid)}</td><td ${td} class="num">${money(s.share)}</td><td ${td} class="num ${b[id] > 0 ? 'pos' : b[id] < 0 ? 'neg' : ''}">${b[id] ? (b[id] > 0 ? '+' : '') + money(b[id]) : '0'}</td></tr>`; }).join('')}</table>
+        <div class="rep"><table><thead><tr><th ${th}>Name</th><th ${th}>Paid</th><th ${th}>Share</th><th ${th}>Balance</th></tr></thead><tbody>
+        ${ids.map((id) => { const s = S.spendOf(real, id); return `<tr><td ${td}>${esc(S.pname(id, false))}</td><td ${td} class="num">${money(s.paid)}</td><td ${td} class="num">${money(s.share)}</td><td ${td} class="num ${b[id] > 0 ? 'pos' : b[id] < 0 ? 'neg' : ''}">${b[id] ? (b[id] > 0 ? '+' : '') + money(b[id]) : '0'}</td></tr>`; }).join('')}</tbody></table></div>
         <h2 class="h2">All expenses</h2>
-        <table style="width:100%;border-collapse:collapse"><tr><th ${th}>Date</th><th ${th}>What</th><th ${th}>Paid by</th><th ${th}>Amount</th></tr>
-        ${exps.map((e) => `<tr><td ${td}>${fmtDate(e.date)}</td><td ${td}>${esc(e.desc)}<div class="faint small">${e.kind === 'settle' ? 'payment' : Object.keys(e.owed).map((w) => esc(S.firstName(w))).join(', ')}</div></td><td ${td}>${Object.keys(e.paid).map((p) => esc(S.pname(p, false))).join(', ')}</td><td ${td} class="num">${money(e.amount)}</td></tr>`).join('')}</table>
+        <div class="rep"><table><thead><tr><th ${th}>Date</th><th ${th}>What</th><th ${th}>Paid by</th><th ${th}>Amount</th></tr></thead><tbody>
+        ${exps.map((e) => `<tr><td ${td}>${dateOnly(e.date)}</td><td ${td}>${esc(e.desc)}<div class="faint small">${e.kind === 'settle' ? 'to ' : ''}${Object.keys(e.owed).map((w) => esc(S.firstName(w, false))).join(', ')}</div></td><td ${td}>${Object.keys(e.paid).map((p) => esc(S.pname(p, false))).join(', ')}</td><td ${td} class="num">${money(e.amount)}</td></tr>`).join('')}</tbody></table></div>
         <p class="faint small" style="margin-top:16px">Made with Hisaab · ${new Date().toLocaleDateString('en-IN', { dateStyle: 'medium' })}</p>
       </div>`,
   };
@@ -2008,8 +2098,8 @@ async function viewImport(code) {
   try { d = await unpackGroup(code); } catch (e) { const old = e.message === 'Old phone'; return { title: 'Shared group', back: '/', html: `<div class="empty"><div class="art">${icon('link', 'lg')}</div><h3>${old ? 'This phone cannot open this link' : 'This link is broken'}</h3><p>${old ? 'Update the phone, or ask for an invite to the live group: that works here.' : 'Ask for the link again. WhatsApp sometimes cuts long links.'}</p></div>` }; }
   const total = d.e.filter((x) => !x[6]).reduce((s, x) => s + x[1], 0);
   viewCur = d.c;
-  const NOBODY = -1, myName = st().me ? S.person(st().me).name.toLowerCase() : '', mine = d.p.map(([n], i) => (n.toLowerCase() === myName ? i : -1)).filter((i) => i >= 0);
-  let pick = myName && mine.length === 1 ? mine[0] : null;
+  const NOBODY = -1, listed = d.p.map(([name], i) => ({ name, i }));
+  let pick = st().me ? sameName(S.person(st().me).name, listed)?.i ?? null : null, stranger = false;
   // The group this link was made from, or the copy an earlier link of it left here.
   const own = d.id && st().groups[d.id] && !st().groups[d.id].deleted ? st().groups[d.id] : null;
   const had = own || (d.id && Object.values(st().groups).find((g) => g.from?.id === d.id && !g.deleted)) || null;
@@ -2035,6 +2125,8 @@ async function viewImport(code) {
         if (!st().me) {
           const name = typed || (pick != null ? d.p[pick][0] : '');
           if (!name) { toast('Pick yourself or type your name'); return; }
+          const twin = typed && !stranger && sameName(typed, listed);
+          if (twin) { askSame(twin.name, () => { pick = twin.i; $('#myname', v).value = ''; $('#imp', v)?.click(); }, () => { stranger = true; $('#imp', v)?.click(); }); return; }
           const id = S.uid();
           st().people[id] = { id, name, phone: '', upi: pick != null && !typed ? d.p[pick][1] || '' : '', createdAt: Date.now() };
           st().me = id;
@@ -2047,8 +2139,7 @@ async function viewImport(code) {
           d.m.filter((i) => !d.r.includes(i)).forEach((i) => S.addMember(gid, map[i]));
         }
         g.from = { id: d.id, t: d.t, name: g.name, people: Object.fromEntries(keys.map((k, i) => [k, map[i]])) };
-        const c = d.c === cur() ? null : d.c;
-        if (d.c && (g.cur || null) !== c) { g.cur = c; g.metaAt = Date.now(); }
+        if (d.c && gcur(gid) !== asCur(d.c)) { g.cur = d.c; S.settingsChanged(g); }
         d.r.filter((i) => map[i] !== st().me).forEach((i) => S.removeMember(gid, map[i]));
         const parts = (v) => Object.fromEntries(v.map(([i, n]) => [map[i], n]));
         const undo = putCopy(gid, was, d.e.map(([desc, amount, date, category, paid, owed, settle]) => ({ desc: String(desc).slice(0, 80), amount, date, category: CAT_NAMES[category] ? category : 'general', paid: parts(paid), owed: parts(owed), kind: settle ? 'settle' : 'expense', split: { mode: 'exact', parts: parts(owed) } })));
@@ -2063,6 +2154,13 @@ async function viewImport(code) {
 }
 
 // ---------- join a live group ----------
+/** The one person in the list who may be `name`: the same name, or a first name with and without the rest. Null when none or several. */
+function sameName(name, list) {
+  const n = name.trim().toLowerCase(), first = n.split(/\s+/)[0], low = (p) => p.name.trim().toLowerCase();
+  const exact = list.filter((p) => low(p) === n), near = exact.length ? exact : list.filter((p) => low(p) === first || (n === first && low(p).split(/\s+/)[0] === n));
+  return n && near.length === 1 ? near[0] : null;
+}
+const askSame = (name, yes, no) => confirmSheet(`Are you the ${name} in the list?`, 'Then their share of the bills is yours.', 'Yes, that is me', () => setTimeout(yes), false, 'No, add me', () => setTimeout(no));
 async function viewJoin(gid, key) {
   const local = st().groups[gid];
   if (local && !local.deleted && local.live?.key === key) { history.replaceState(null, '', '#/g/' + gid); return viewGroup(gid); }
@@ -2071,14 +2169,15 @@ async function viewJoin(gid, key) {
   const left = d.meta?.removed || [], here = d.members.filter((id) => !left.includes(id)); // people who were removed are not offered
   const ppl = here.map((id) => ({ id, name: d.people[id]?.name || '?' }));
   const total = Object.values(d.expenses).filter((x) => !x.deleted && x.kind !== 'settle').reduce((s, x) => s + x.amount, 0);
-  const myName = st().me ? S.person(st().me).name.toLowerCase() : '';
-  let pick = (Q.get('as') && here.includes(Q.get('as')) ? Q.get('as') : null) || ppl.find((p) => p.name.toLowerCase() === myName)?.id || null;
+  let pick = [Q.get('as'), st().me].find((id) => id && here.includes(id)) || (st().me && sameName(S.person(st().me).name, ppl)?.id) || null, stranger = false;
+  const paid = (id) => S.spendOf(Object.values(d.expenses).filter((e) => !e.deleted), id).paid;
+  const label = (p) => (ppl.some((q) => q !== p && q.name.toLowerCase() === p.name.toLowerCase()) ? `${p.name} · paid ${paid(p.id) ? money(paid(p.id)) : 'nothing yet'}` : p.name);
   return {
     title: 'Join group', back: '/', nav: false,
     html: `<section class="hero" style="margin-top:8px"><div class="muted small" style="font-weight:600">You are invited to a live group</div><div style="font:800 28px var(--display);margin-top:4px">${esc(d.name)}</div><div class="muted small">${ppl.length} people · ${money(total)} spent</div></section>
       ${left.includes(Q.get('as')) ? `<div class="note">${esc(d.people[Q.get('as')]?.name || 'You')} was removed from this group. Ask an admin to add them back before joining.</div>` : ''}
       <h2 class="h2">Which one is you?</h2>
-      <div class="chips" id="who">${ppl.map((p) => `<button class="chip" data-id="${esc(p.id)}" aria-pressed="${p.id === pick}">${avName(p.name)}${esc(p.name)}</button>`).join('')}</div>
+      <div class="chips" id="who">${ppl.map((p) => `<button class="chip" data-id="${esc(p.id)}" aria-pressed="${p.id === pick}">${avName(p.name)}${esc(label(p))}</button>`).join('')}</div>
       <label class="field" style="margin-top:14px"><span>Not listed? Your name</span><input class="input" id="myname" maxlength="40" placeholder="Your name" value="${st().me && !pick ? esc(S.person(st().me).name) : ''}"></label>
       <button class="btn primary block" style="margin-top:12px" id="join">${icon('check', 'sm')} Join group</button>
       <p class="faint small" style="margin:10px 4px">Anyone with this link can see and add expenses in this group. Your other groups stay private on your phone.</p>`,
@@ -2087,6 +2186,8 @@ async function viewJoin(gid, key) {
       $('#join', v).onclick = (e) => busy(e.currentTarget, async () => {
         const typed = $('#myname', v).value.trim();
         if (!pick && !typed) { toast('Pick yourself or type your name'); return; }
+        const twin = typed && !stranger && sameName(typed, ppl);
+        if (twin) { askSame(twin.name, () => { pick = twin.id; $('#myname', v).value = ''; $('#join', v)?.click(); }, () => { stranger = true; $('#join', v)?.click(); }); return; }
         let remoteMe = typed ? null : pick;
         if (!st().me) {
           const id = remoteMe || S.uid();
@@ -2134,7 +2235,7 @@ function viewSettings() {
            <p class="faint small" style="text-align:center;margin:-4px 4px 12px">Only your name and email. Hisaab works the same signed out.</p>`}
       <div class="btns"><button class="btn" data-act="export">${icon('download', 'sm')} Export backup</button><label class="btn">${icon('upload', 'sm')} Restore<input type="file" accept="application/json,.json" id="restore" hidden></label></div>
       <label class="btn block" style="margin-top:10px" ${flag('splitwiseImport') ? '' : 'hidden'}>${icon('upload', 'sm')} Import from Splitwise (CSV)<input type="file" accept=".csv,text/csv" id="swcsv" hidden></label>
-      <p class="faint small" style="margin:6px 4px">In Splitwise: open a group → settings → Export as spreadsheet.</p>
+      <p class="faint small" style="margin:6px 4px" ${flag('splitwiseImport') ? '' : 'hidden'}>In Splitwise: open a group → settings → Export as spreadsheet.</p>
       <button class="btn ghost block" style="margin-top:10px" data-act="loadSample" ${flag('sampleData') ? '' : 'hidden'}>${icon('sparkle', 'sm')} Add a sample trip to explore</button>
       <h2 class="h2">Features</h2>
       <p class="faint small" style="margin:-4px 4px 10px">Switch parts of the app on or off on this phone. Defaults come from the app.</p>
@@ -2143,12 +2244,23 @@ function viewSettings() {
       ${s.flags && Object.keys(s.flags).length ? `<button class="btn sm ghost" style="margin-top:8px" data-act="resetFlags">Reset to app defaults</button>` : ''}
       <h2 class="h2">Danger zone</h2>
       <button class="btn danger block" data-act="wipe">${icon('trash', 'sm')} Erase everything on this phone</button>
-      <p class="faint small" style="text-align:center;margin-top:24px">Hisaab · free, open source, no tracking · <a class="link" href="https://github.com/nmtjn1997/hisaab" target="_blank" rel="noopener">GitHub</a></p>`,
+      <p class="faint small" style="text-align:center;margin-top:24px">Hisaab · free, open source, no ads · <a class="link" href="https://github.com/nmtjn1997/hisaab" target="_blank" rel="noopener">GitHub</a></p>`,
     mount(v) {
       $$('[data-fg]', v).forEach((d) => (d.ontoggle = () => openFlags[d.open ? 'add' : 'delete'](d.dataset.fg)));
       $$('[data-flag]', v).forEach((b) => (b.onclick = () => { s.flags = { ...(s.flags || {}), [b.dataset.flag]: !flag(b.dataset.flag) }; S.save(); buzz(); render(); }));
       $$('[data-theme-set]', v).forEach((b) => (b.onclick = (e) => { const r = b.getBoundingClientRect(); document.documentElement.style.setProperty('--tx', `${e.clientX || r.left + r.width / 2}px`); document.documentElement.style.setProperty('--ty', `${e.clientY || r.top}px`); s.theme = b.dataset.themeSet; S.save(); FX.transition(() => { applyTheme(); render(); }, 'theme'); }));
-      $('#cur', v).onchange = (e) => { s.cur = e.target.value; S.save(); };
+      $('#cur', v).onchange = (e) => {
+        // The symbol is for new groups: 500 rupees must not turn into 500 dollars.
+        const was = cur(), now = e.target.value, old = [];
+        const use = (g, c) => { g.cur = c; if (isAdmin(g.id)) S.settingsChanged(g); };
+        for (const g of Object.values(st().groups)) if (!g.deleted) {
+          if (!g.cur) { g.cur = was; g.curHere = 1; } // the group itself does not say, so what syncs in must not clear it
+          if (gcur(g.id) !== was || !isAdmin(g.id)) continue;
+          if (S.groupExpenses(g.id).length) old.push(g); else use(g, now);
+        }
+        s.cur = now; S.save(); render();
+        if (old.length) toast(`${old.length === 1 ? `${old[0].name} stays` : `${old.length} groups stay`} in ${was.trim()}. New groups use ${now.trim()}.`, { ms: 10000, action: `Use ${now.trim()} there too`, onAction: () => { old.forEach((g) => use(g, now)); S.save(); render(); } });
+      };
       const gb = $('#gbtn', v);
       if (gb) Acc.renderButton(gb, (err) => { if (err) { toast('Could not sign in. Try again.'); return; } toast('Signed in. Your groups are backed up.'); track('signin'); render(); })
         .catch(() => { gb.outerHTML = '<p class="faint small" style="text-align:center">Google sign-in could not load. Export a backup file instead.</p>'; });
@@ -2167,10 +2279,13 @@ function viewSettings() {
         const f = e.target.files[0]; if (!f) return;
         try {
           const data = JSON.parse(await f.text());
+          e.target.value = ''; // the same file can be picked again
           const map = (x) => x && typeof x === 'object' && !Array.isArray(x);
           if (data?.v !== 1 || !map(data.people) || !map(data.groups) || !map(data.expenses) || !data.people[data.me]) throw new Error();
           confirmSheet('Restore backup?', `This replaces everything on this phone with the backup from ${new Date(data.exportedAt || Date.now()).toLocaleDateString('en-IN')}.`, 'Restore', async () => {
             const { exportedAt: _at, photos, ...rest } = data;
+            // The sign-in belongs to this phone, never to the file. rev 0: the account copy is merged in, not replaced.
+            rest.settings = { ...rest.settings, account: Acc.account() ? { ...Acc.account(), rev: 0 } : undefined };
             if (!S.replaceState(rest)) return toast('This backup does not fit on this phone. Nothing was changed.', { ms: 8000 });
             applyTheme(); go('/');
             let lost = 0;
@@ -2231,7 +2346,7 @@ function importSplitwise(text, fname) {
         const gid = h ? h.id : S.addGroup(k ? `${name} (${code})` : name, map), g = st().groups[gid], was = clone(g);
         if (h) map.forEach((id) => S.addMember(gid, id));
         g.from = { people: Object.fromEntries(keys.map((x, i) => [x, map[i]])) };
-        if (c !== cur() && g.cur !== c) { g.cur = c; g.metaAt = Date.now(); }
+        if (c !== cur() && g.cur !== c) { g.cur = c; S.settingsChanged(g); }
         const list = rows.filter((x) => x.parts.some(([, v]) => v > 0)).map((x) => toExpense(x, map));
         const undo = putCopy(gid, was, list);
         undos.push(h ? undo : deleteGroup.bind(null, g));
@@ -2313,6 +2428,7 @@ async function goLive(gid) {
   if (g.live?.key) return;
   setTimeout(() => { for (const e of S.groupExpenses(gid)) if (e.receiptId) queuePhoto(gid, e.receiptId); }, 2500);
   g.live = { key: Sync.newKey(), map: {} };
+  g.cur ||= cur(); g.metaAt ||= Date.now(); g.setAt ||= g.metaAt; // the settings travel only with a time, and a friend's phone may use another symbol
   const r = await Sync.sync(gid);
   if (!r.ok) { delete g.live; S.save(); throw new Error('Could not go live. Check your connection.'); }
   S.save();
@@ -2330,7 +2446,7 @@ async function exportCSV(gid) {
   const exps = S.groupExpenses(gid);
   const ids = [...new Set([...memberList(gid), ...exps.flatMap((e) => [...Object.keys(e.paid), ...Object.keys(e.owed)])])];
   const csv = groupToCSV({ expenses: exps, members: ids.map((id) => ({ id, name: S.pname(id, false) })), cur: ISO[gcur(gid)] || gcur(gid).trim(), category: (c) => CAT_NAMES[c] || c });
-  const file = new File(['﻿' + csv], `${g.name.replace(/[^\w-]+/g, '-').slice(0, 40) || 'hisaab'}.csv`, { type: 'text/csv' });
+  const file = new File(['﻿' + csv], `${fileName(g.name)}.csv`, { type: 'text/csv' });
   if (navigator.canShare?.({ files: [file] })) { try { await navigator.share({ files: [file], title: g.name }); return; } catch (x) { if (x.name === 'AbortError') return; } }
   const a = document.createElement('a');
   a.href = URL.createObjectURL(file); a.download = file.name; a.click();
@@ -2338,6 +2454,8 @@ async function exportCSV(gid) {
   toast('Spreadsheet saved');
 }
 
+/** A group's name as a file name, in any script. */
+const fileName = (name) => name.replace(/\uFE0F/g, '').replace(/[^\p{L}\p{M}\p{N}]+/gu, '-').slice(0, 40).replace(/^-+|-+$/g, '') || 'hisaab';
 /** Group to a new Google Sheet in the person's own Drive. No Hisaab account needed. */
 async function exportSheet(gid) {
   const g = st().groups[gid];
@@ -2375,13 +2493,13 @@ async function shareCard(gid) {
   track('share_card');
   const blob = await balanceCard({
     title: g.name,
-    subtitle: `${real.length} expense${real.length === 1 ? '' : 's'} · ${memberList(gid).length} people${dates.length ? ` · ${fmtDate(Math.min(...dates))} to ${fmtDate(Math.max(...dates))}` : ''}`,
+    subtitle: `${real.length} expense${real.length === 1 ? '' : 's'} · ${memberList(gid).length} people${dates.length ? ` · ${dateOnly(Math.min(...dates))} to ${dateOnly(Math.max(...dates))}` : ''}`,
     total: money(real.reduce((a, e) => a + e.amount, 0)),
-    rows: transfersFor(gid).map((t) => ({ from: S.pname(t.from, false), to: S.pname(t.to, false), amount: money(t.amount), upi: S.person(t.to).upi || '' })),
-    people: memberList(gid).map((id) => ({ name: S.pname(id, false), net: b[id] ? (b[id] > 0 ? '+' : '-') + money(Math.abs(b[id])) : 'settled', sign: Math.sign(b[id] || 0) })),
+    rows: transfersFor(gid).map((t) => ({ from: S.pname(t.from, false), to: S.pname(t.to, false), amount: money(t.amount), upi: gcur(gid) === '₹' ? contactOf(t.to).upi : '' })),
+    people: [...new Set([...memberList(gid), ...Object.keys(b).filter((id) => b[id])])].map((id) => ({ name: S.pname(id, false), net: b[id] ? (b[id] > 0 ? '+' : '-') + money(Math.abs(b[id])) : 'settled', sign: Math.sign(b[id] || 0) })),
     footer: `Made with Hisaab · ${location.host}`,
   });
-  const file = new File([blob], `${g.name.replace(/[^\w-]+/g, '-').slice(0, 40) || 'hisaab'}-balances.png`, { type: 'image/png' });
+  const file = new File([blob], `${fileName(g.name)}-balances.png`, { type: 'image/png' });
   if (navigator.canShare?.({ files: [file] })) {
     try { await navigator.share({ files: [file], title: g.name, text: `${g.name} balances` }); return; } catch (x) { if (x.name === 'AbortError') return; }
   }
@@ -2443,8 +2561,8 @@ function paySheet({ gid, from, to, gids = [gid] }) {
       $('#pa', el).hidden = !due || a === due; $('#pa', el).textContent = `Full ${amount(due)}`;
       $('#left', el).textContent = !a ? (due ? `${is(from)} ${from === me ? 'owe' : 'owes'} ${to === me ? 'you' : is(to)} ${amount(due)}. Type what was paid, a part is fine.` : 'Type the amount')
         : !over ? 'Settles it in full' : over < 0 ? `${amount(-over)} left to pay` : `${amount(over)} more than owed. ${is(to)} will owe ${from === me ? 'you' : is(from)} ${amount(over)}`;
-      const p = S.person(to), u = $('#pu', el);
-      u.hidden = !(a && from === me && p.upi && flag('upi'));
+      const p = contactOf(to), u = $('#pu', el);
+      u.hidden = !(a && from === me && p.upi && flag('upi') && gcur(gid) === '₹'); // UPI pays in rupees only
       if (!u.hidden) u.href = upiLink({ upi: p.upi, name: p.name, amount: a, note: st().groups[gid].name });
     };
     // Picking the same person on both sides swaps them.
@@ -2454,6 +2572,7 @@ function paySheet({ gid, from, to, gids = [gid] }) {
     if (pg) pg.onchange = () => {
       gid = pg.value;
       const ids = payers(gid);
+      from = idIn(gid, from); to = idIn(gid, to);
       if (!ids.includes(from)) from = ids.find((id) => id !== to);
       if (!ids.includes(to)) to = ids.find((id) => id !== from);
       fill(); tell();
@@ -2472,13 +2591,13 @@ function paySheet({ gid, from, to, gids = [gid] }) {
   });
 }
 
-const payGroups = (id) => S.groupList().filter((g) => { const p = payers(g.id); return p.length > 1 && (!id || p.includes(id)); });
+const payGroups = (id) => S.groupList().filter((g) => { const p = payers(g.id); return p.length > 1 && (!id || idsOf(id).some((k) => p.includes(k))); });
 /** Record a payment with this person: in `gid`, or in any group you share. */
-function payWith(id, gid) {
-  const me = st().me, owed = (g) => Math.abs(pairwiseInGroup(g.id, id)), all = payGroups(id);
+function payWith(who, gid) {
+  const me = st().me, owed = (g) => Math.abs(pairwiseInGroup(g.id, who)), all = payGroups(who);
   const gs = gid ? all.filter((g) => g.id === gid) : all.sort((a, c) => owed(c) - owed(a));
   if (!gs.length) return;
-  const g = gs[0].id, ids = payers(g), t = transfersFor(g).filter((x) => x.from === id || x.to === id).sort((x) => (x.from === me || x.to === me ? -1 : 1))[0];
+  const g = gs[0].id, id = idIn(g, who), ids = payers(g), t = transfersFor(g).filter((x) => x.from === id || x.to === id).sort((x) => (x.from === me || x.to === me ? -1 : 1))[0];
   paySheet({ gid: g, from: t?.from || id, to: t?.to || (ids.includes(me) ? me : ids.find((x) => x !== id)), gids: gs.map((x) => x.id) });
 }
 /** Take someone out of the group, after asking. */
@@ -2538,7 +2657,7 @@ const ACT = {
   addMember: (b) => { S.addMember(b.dataset.g, b.dataset.id); render(); },
   dropTrip: () => { draft.trip = null; if (draft.scan?.travel) draft.scan = null; renderScan(); renderForm(); },
   byNights: () => { const n = nightsOf(draft.trip), ids = Object.keys(draftOwed()); draft.split = { mode: 'shares', parts: Object.fromEntries((ids.length ? ids : draftMembers()).map((id) => [id, n * countsAs(draft.gid, id)])) }; draft.touched.split = 1; renderForm(); renderPreview(); toast('Set how many nights each person stayed'); },
-  tripDates: (b) => { const g = st().groups[b.dataset.g]; Object.assign(g, { start: +b.dataset.from, end: +b.dataset.to, metaAt: Math.max(Date.now(), (g.metaAt || 0) + 1) }); S.save(); render(); toast('Trip dates saved'); },
+  tripDates: (b) => { const g = st().groups[b.dataset.g]; Object.assign(g, { start: +b.dataset.from, end: +b.dataset.to }); S.settingsChanged(g); S.save(); render(); toast('Trip dates saved'); },
   copyRef: async (b) => { try { await navigator.clipboard.writeText(b.dataset.ref); toast(`Copied ${b.dataset.ref}`); } catch { toast(b.dataset.ref); } },
   preset: (b) => { const f = { ...(st().settings.flags || {}) }; EXTRAS.forEach((k) => (f[k] = b.dataset.p === 'all')); st().settings.flags = f; S.save(); buzz(); render(); },
   speak: () => draft?.items && draft.split.mode === 'items' && !Q.get('q')
@@ -2547,6 +2666,7 @@ const ACT = {
   scan: () => $('#file')?.click(),
   sampleBill: async () => { const r = await fetch('assets/sample-bill.jpg'); const b = await r.blob(); scanFile(new File([b], 'sample-bill.jpg', { type: 'image/jpeg' })); },
   countToo: () => { draft.any = true; applyParse(); render(); },
+  theyPaid: () => { const p = payerDoubt(draft.text, draft.parsed, parseCtx().people); if (!p) return; draft.text = p.text; applyParse(); render(); },
   oneExpense: () => { draft.one = true; applyParse(); render(); },
   clearSmart: () => { if (draft.id) { draft.text = draft.seen = ''; draft.parsed = null; render(); return; } dropDraft(); const g = draft.gid; draft = { ...newDraft(g), key: draft.key }; render(); },
   multiPay: () => { draft.multiPay = !draft.multiPay; draft.touched.paid = 1; if (draft.multiPay) { const t = draftAmount(); const id = Object.keys(draft.paid)[0] || st().me; draft.paid = { [id]: t }; } else { draft.paid = { [Object.keys(draft.paid).find((k) => draft.paid[k] > 0) || st().me]: 0 }; } renderForm(); renderPreview(); },
@@ -2579,13 +2699,21 @@ const ACT = {
     paySheet({ gid: g, from: t?.from || ids.find((id) => id !== st().me), to: t?.to || (ids.includes(st().me) ? st().me : ids[1]) });
   },
   payPerson: (b) => payWith(b.dataset.id),
+  samePerson: (b) => {
+    const { id, b: twin } = b.dataset, all = idsOf(twin);
+    const set = (to) => { for (const k of all) S.own(k, { same: to || (k === twin ? undefined : twin) }); S.save(); render(); };
+    set(id);
+    toast(`Counted as one ${S.person(id).name}`, { action: 'Undo', onAction: () => set(null) });
+  },
+  notSame: (b) => { const { id, b: twin } = b.dataset; S.own(id, { notSame: [...(S.person(id).notSame || []), twin] }); S.save(); render(); },
+  splitPerson: (b) => { const { id } = b.dataset, all = idsOf(id).slice(1); for (const k of all) S.own(k, { same: undefined }); S.own(id, { notSame: [...(S.person(id).notSame || []), ...all] }); S.save(); render(); },
   settleAll: (b) => {
     const id = b.dataset.id, me = st().me;
-    const rows = S.groupList().filter((g) => g.members.includes(id) && g.members.includes(me)).map((g) => ({ g, n: pairwiseInGroup(g.id, id) })).filter((x) => x.n);
+    const rows = S.groupList().filter((g) => idsOf(id).some((k) => g.members.includes(k)) && g.members.includes(me)).map((g) => ({ g, n: pairwiseInGroup(g.id, id) })).filter((x) => x.n);
     if (!rows.length) return;
     const name = S.person(id).name;
     confirmSheet(`Settle in full with ${name}?`, `This records: ${rows.map(({ g, n }) => `${n > 0 ? `${name} paid you` : `you paid ${name}`} ${fmt(Math.abs(n), gcur(g.id))} in ${g.name}`).join(', ')}. For a part, use Record a payment.`, 'Record in full', () => {
-      const made = rows.map(({ g, n }) => (n > 0 ? recordSettle(g.id, id, me, n) : recordSettle(g.id, me, id, -n)));
+      const made = rows.map(({ g, n }) => (n > 0 ? recordSettle(g.id, idIn(g.id, id), me, n) : recordSettle(g.id, me, idIn(g.id, id), -n)));
       render();
       toast('Settled', { action: 'Undo', onAction: () => { made.forEach((x) => S.softDelete(x)); render(); } });
     }, false);
@@ -2593,16 +2721,17 @@ const ACT = {
   remind: (b) => {
     const { from, to, g } = b.dataset;
     const amt = +b.dataset.amt;
-    const p = S.person(from), r = S.person(to);
-    const upi = r.upi ? `\nPay by UPI: ${r.upi}` : '';
-    const text = `Hi ${p.name.split(' ')[0]}, quick reminder from Hisaab: you owe ${to === st().me ? 'me' : r.name} ${money(amt)} for ${st().groups[g]?.name || 'our expenses'}.${upi}`;
+    const p = contactOf(from), r = contactOf(to);
+    const c = g ? gcur(g) : cur(), upi = r.upi && c === '₹' ? `\nPay by UPI: ${r.upi}` : '';
+    const text = `Hi ${p.name.split(' ')[0]}, quick reminder from Hisaab: you owe ${to === st().me ? 'me' : r.name} ${fmt(amt, c)} for ${st().groups[g]?.name || 'our expenses'}.${upi}`;
     if (p.phone) open(waLink(text, p.phone), '_blank', 'noopener'); else shareText(text);
+    if (to === st().me) { (st().settings.reminded ||= {})[rootOf(from)] = Date.now(); S.save(); }
   },
   remindPerson: (b) => {
-    const p = S.person(b.dataset.id);
+    const p = contactOf(b.dataset.id);
     const say = (sign) => netsWith(p.id).filter(([, n]) => n * sign > 0).map(([c, n]) => fmt(Math.abs(n), c)).join(' and '), back = say(-1);
     const me = S.person(st().me);
-    const text = `Hi ${p.name.split(' ')[0]}, quick reminder from Hisaab: you owe me ${say(1)}${back ? `, and I owe you ${back}` : ''}.${me.upi ? `\nPay by UPI: ${me.upi}` : ''}`;
+    const text = `Hi ${p.name.split(' ')[0]}, quick reminder from Hisaab: you owe me ${say(1)}${back ? `, and I owe you ${back}` : ''}.${me.upi && netsWith(p.id).some(([c, n]) => c === '₹' && n > 0) ? `\nPay by UPI: ${me.upi}` : ''}`;
     if (p.phone) open(waLink(text, p.phone), '_blank', 'noopener'); else shareText(text);
     (st().settings.reminded ||= {})[p.id] = Date.now();
     S.save();
@@ -2614,7 +2743,7 @@ const ACT = {
     const payer = Object.keys(e.paid).map((k) => S.pname(k, false)).join(' & ');
     const lines = Object.entries(e.owed).map(([k, v]) => `• ${S.pname(k, false)}: ${money(v)}`);
     const me = S.person(st().me);
-    const text = `*${e.desc}* · ${money(e.amount)} · ${fmtDate(e.date)}\nPaid by ${payer}\n${lines.join('\n')}${e.paid[st().me] && me.upi ? `\n\nPay me by UPI: ${me.upi}` : ''}`;
+    const text = `*${e.desc}* · ${money(e.amount)} · ${dateOnly(e.date)}\nPaid by ${payer}\n${lines.join('\n')}${e.paid[st().me] && me.upi && gcur(e.gid) === '₹' ? `\n\nPay me by UPI: ${me.upi}` : ''}`;
     shareText(text);
   },
   delExpense: (b) => {
@@ -2633,7 +2762,7 @@ const ACT = {
         ${flag('liveGroups') ? '' : '</template>'}${flag('whatsapp') ? '' : '<template>'}<button class="row" data-s="wa">${icon('whatsapp')}<div class="main"><div class="t">WhatsApp summary</div><div class="s">Who pays whom, as a message</div></div></button>
         ${flag('whatsapp') ? '' : '</template>'}<button class="row" data-s="link">${icon('link')}<div class="main"><div class="t">Share a copy of this group</div><div class="s">Others open the link and get every expense</div></div></button>
         <button class="row" data-s="img">${icon('share')}<div class="main"><div class="t">Balance card image</div><div class="s">A picture of who pays whom, best for WhatsApp</div></div></button>
-        ${flag('sheetsExport') ? '' : '<template>'}<button class="row" data-s="gs">${icon('file')}<div class="main"><div class="t">Google Sheets</div><div class="s">Makes a new sheet in your Google Drive, live formulas and all</div></div></button>
+        ${flag('sheetsExport') ? '' : '<template>'}<button class="row" data-s="gs">${icon('file')}<div class="main"><div class="t">Google Sheets</div><div class="s">Makes a new sheet in your Google Drive</div></div></button>
         ${flag('sheetsExport') ? '' : '</template>'}<button class="row" data-s="csv">${icon('download')}<div class="main"><div class="t">Spreadsheet (CSV)</div><div class="s">Opens in Excel or Google Sheets, imports into Splitwise</div></div></button>
         <button class="row" data-s="pdf">${icon('file')}<div class="main"><div class="t">PDF report</div><div class="s">Balances, per person totals, all expenses</div></div></button>
       </div>`, (el, close) => {
@@ -2668,7 +2797,7 @@ const ACT = {
   invitePerson: (b) => busy(b, async () => {
     const { g: gid, id } = b.dataset;
     await goLive(gid);
-    const g = st().groups[gid], p = S.person(id);
+    const g = st().groups[gid], p = contactOf(id);
     const url = Sync.liveLink(gid) + '?as=' + encodeURIComponent(Sync.remoteId(gid, id));
     const text = `Hi ${p.name.split(' ')[0]}, I added you to "${g.name}" on Hisaab. Open this to see our expenses and add yours:`;
     if (p.phone) open(waLink(text + '\n' + url, p.phone), '_blank', 'noopener'); else await shareText(text, url);
@@ -2677,7 +2806,7 @@ const ACT = {
   contactsToGroup: (b) => busy(b, async () => {
     const g = st().groups[b.dataset.g];
     const picked = await pickContacts();
-    for (const c of picked) { const id = S.addPerson(c.name, c.phone ? { phone: c.phone } : {}); if (c.phone && !S.person(id).phone) Object.assign(S.person(id), { phone: c.phone, updatedAt: Date.now() }); S.addMember(g.id, id); }
+    for (const c of picked) { const id = S.addPerson(c.name, c.phone ? { phone: c.phone } : {}); if (c.phone && !S.person(id).phone) S.own(id, { phone: c.phone }); S.addMember(g.id, id); }
     S.save(); render();
     if (picked.length) toast(`Added ${picked.map((c) => c.name.split(' ')[0]).join(', ')}`);
   }),
@@ -2702,14 +2831,14 @@ const ACT = {
       <label class="split-row" style="margin-top:12px"><input type="checkbox" id="gf" ${keepsFiles(g.id) ? 'checked' : ''} style="width:20px;height:20px;accent-color:var(--accent)"><span class="name">Save bill photos and files<br><span class="faint small">Turning this off does not delete files already saved.</span></span></label>
       ${g.live?.key ? `<button class="btn block" style="margin-top:12px" data-x="rotate">${icon('link', 'sm')} Make a new live link</button><p class="faint small" style="margin:6px 4px 0">The old link stops working. Use it if the link reached the wrong person.</p>` : ''}
       <div class="btns" style="margin-top:12px"><button class="btn" data-x="arch">${g.archived ? 'Unarchive' : 'Archive'}</button><button class="btn danger" data-x="del">${icon('trash', 'sm')} Delete</button></div>`, (el, close) => {
-      $('#rn', el).onsubmit = (e) => { e.preventDefault(); g.name = e.target.n.value.trim().slice(0, 50) || g.name; g.nameAt = Date.now(); S.save(); close(); render(); };
-      $('#gf', el).onchange = (e) => { g.files = e.target.checked; g.metaAt = Math.max(Date.now(), (g.metaAt || 0) + 1); S.save(); toast(g.files ? 'New bill files are saved' : 'New bill files are not saved. Old ones stay.'); };
+      $('#rn', el).onsubmit = (e) => { e.preventDefault(); g.name = e.target.n.value.trim().slice(0, 50) || g.name; g.nameAt = Math.max(Date.now(), (g.nameAt || 0) + 1); S.save(); close(); render(); };
+      $('#gf', el).onchange = (e) => { g.files = e.target.checked; S.settingsChanged(g); S.save(); toast(g.files ? 'New bill files are saved' : 'New bill files are not saved. Old ones stay.'); };
       $('#trip', el).onsubmit = (e) => {
         e.preventDefault();
         const f = e.target, at = (v) => (v ? new Date(v + 'T12:00:00').getTime() : null);
         const start = at(f.start.value), end = at(f.end.value);
         if (start && end && end < start) { toast('The end date is before the start date'); return; }
-        Object.assign(g, { cur: f.cur.value === cur() ? null : f.cur.value, budget: readAmount(f.budget.value) || null, start, end, metaAt: Math.max(Date.now(), (g.metaAt || 0) + 1) });
+        Object.assign(g, { cur: f.cur.value, budget: readAmount(f.budget.value) || null, start, end }); S.settingsChanged(g);
         S.save(); close(); render(); toast('Trip settings saved');
       };
       el.querySelector('[data-x=rotate]')?.addEventListener('click', (e) => busy(e.currentTarget, async () => { await Sync.rotate(g.id); close(); toast('New link ready. Share it again with your group.'); render(); }));
@@ -2746,7 +2875,7 @@ const ACT = {
       $('#wt', el).onsubmit = (e) => {
         e.preventDefault();
         g.weights = Object.fromEntries([...new FormData(e.target)].map(([id, n]) => [id, +n]).filter(([, n]) => n > 1));
-        g.metaAt = Math.max(Date.now(), (g.metaAt || 0) + 1);
+        S.settingsChanged(g);
         S.save(); close(); render(); toast('Saved');
       };
     });
@@ -2805,7 +2934,7 @@ const ACT = {
       const p = e.receiptId && !e.deleted && await S.getReceipt(e.receiptId).catch(() => { lost++; });
       if (p) photos[e.receiptId] = await new Promise((ok) => { const r = new FileReader(); r.onload = () => ok(r.result); r.onerror = () => ok(undefined); r.readAsDataURL(p); });
     }
-    const blob = new Blob([JSON.stringify({ ...st(), settings: { ...st().settings, push: undefined, pushAt: undefined }, photos, exportedAt: Date.now() })], { type: 'application/json' });
+    const blob = new Blob([JSON.stringify({ ...st(), settings: { ...st().settings, push: undefined, pushAt: undefined, pushKey: undefined, account: undefined }, photos, exportedAt: Date.now() })], { type: 'application/json' });
     const a = document.createElement('a');
     a.href = URL.createObjectURL(blob);
     a.download = `hisaab-backup-${isoDate(Date.now())}.json`;
@@ -2822,7 +2951,7 @@ const ACT = {
   },
   signOutAll: (b) => confirmSheet('Sign out on all phones?', 'No phone can open or change your Google backup until it signs in again, this one too. Groups already on a phone stay on it, and live group links keep working: make a new link for those from the group menu.', 'Sign out all', () => busy(b, async () => { await Acc.signOutAll(); toast('Signed out on all phones'); render(); })),
   signOut: () => confirmSheet('Sign out?', 'Your groups stay on this phone. The copy in your Google account is kept until you sign in again and remove it.', 'Sign out', () => { Acc.signOut(); toast('Signed out'); render(); }),
-  wipe: () => confirmSheet('Erase everything?', 'All groups, people and expenses on this phone will be deleted. Export a backup first if unsure.', 'Erase', async () => { await Promise.race([Push.disable().catch(() => {}), new Promise((r) => setTimeout(r, 3000))]); S.erase(); indexedDB.deleteDatabase('hisaab'); location.hash = '#/welcome'; location.reload(); }),
+  wipe: () => confirmSheet('Erase everything?', `All groups, people and expenses on this phone will be deleted. ${Acc.signedIn() ? 'The copy in your Google account stays.' : 'Export a backup first if unsure.'}`, 'Erase', async () => { await Promise.race([Push.disable().catch(() => {}), new Promise((r) => setTimeout(r, 3000))]); S.erase(); indexedDB.deleteDatabase('hisaab'); location.hash = '#/welcome'; location.reload(); }),
 };
 
 let lastClick = 0;

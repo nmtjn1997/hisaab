@@ -2,11 +2,12 @@
 import { fmt } from './money.js';
 import { CURS, ID } from './merge.js';
 
-export const waLink = (text, phone = '') => `https://wa.me/${String(phone).replace(/\D/g, '').replace(/^(\d{10})$/, '91$1')}?text=${encodeURIComponent(text)}`;
+// Contacts are saved as 98765 43210, 098765 43210, +91 98765 43210 or 0091 98765 43210; WhatsApp wants 919876543210.
+export const waLink = (text, phone = '') => `https://wa.me/${String(phone).replace(/\D/g, '').replace(/^00/, '').replace(/^0?(\d{10})$/, '91$1')}?text=${encodeURIComponent(text)}`;
 
 export function upiLink({ upi, name, amount, note }) {
   const p = new URLSearchParams({ pa: upi, pn: name || '', am: (amount / 100).toFixed(2), cu: 'INR', tn: (note || 'Hisaab settle up').slice(0, 50) });
-  return 'upi://pay?' + p.toString();
+  return 'upi://pay?' + p.toString().replace(/\+/g, '%20'); // payment apps show a plus as a plus
 }
 
 async function deflate(str) {
@@ -80,15 +81,16 @@ export function splitwiseRows(text) {
   const rows = parseCSV(text);
   const h = rows[0]?.map((s) => s.trim());
   if (!h || h[0] !== 'Date' || h[3] !== 'Cost') throw new Error('Not a Splitwise export (expected Date, Description, Category, Cost, Currency, …)');
-  const names = h.slice(5);
+  const text1 = (s) => s.replace(/^'(?=[=+\-@])/, ''); // the quote csvCell puts before text that looks like a formula
+  const names = h.slice(5).map(text1);
   const out = [];
   for (const r of rows.slice(1)) {
     const at = new Date(`${r[0].trim().slice(0, 10)}T12:00`).getTime() || Date.parse(r[0]); // noon here: the day is right in every time zone
-    if (!r[0] || /total balance/i.test(r[1] || '') || isNaN(at)) continue;
+    if (!r[0] || /^\s*total balance\s*$/i.test(r[1] || '') || isNaN(at)) continue;
     const num = (v) => Math.round(parseFloat(String(v || '0').replace(/,/g, '')) * 100) || 0;
     const parts = names.map((_, i) => [i, num(r[5 + i])]).filter(([, v]) => v), nets = parts.map(([i, v]) => [names[i], v]);
     const cost = num(r[3]);
-    out.push({ cur: (r[4] || '').trim(), parts, date: at, desc: r[1] || 'Expense', category: (r[2] || '').toLowerCase(), amount: cost, nets, settle: /^payment$/i.test(r[2] || '') });
+    out.push({ cur: (r[4] || '').trim(), parts, date: at, desc: text1(r[1] || '') || 'Expense', category: (r[2] || '').toLowerCase(), amount: cost, nets, settle: /^payment$/i.test(r[2] || '') });
   }
   return { names, rows: out };
 }

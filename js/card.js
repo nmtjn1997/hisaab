@@ -6,9 +6,16 @@ const C = { bg: '#0a0b0f', card: '#13151c', line: '#262a36', text: '#f4f5f7', mu
 
 function fit(g, text, max) {
   if (g.measureText(text).width <= max) return text;
-  let t = text;
-  while (t.length > 1 && g.measureText(t + '…').width > max) t = t.slice(0, -1);
-  return t + '…';
+  const t = Array.from(text); // whole emoji, never half of one
+  while (t.length > 1 && g.measureText(t.join('') + '…').width > max) t.pop();
+  return t.join('') + '…';
+}
+/** "A → B" in `max` pixels. A long name is cut on its own side, so both people can always be read. */
+function pair(g, a, b, max) {
+  const mid = '  →  ', room = max - g.measureText(mid).width, wa = g.measureText(a).width, wb = g.measureText(b).width;
+  if (wa + wb <= room) return a + mid + b;
+  const half = room / 2;
+  return fit(g, a, Math.max(half, room - wb)) + mid + fit(g, b, Math.max(half, room - wa));
 }
 function rr(g, x, y, w, h, r) { g.beginPath(); if (g.roundRect) return g.roundRect(x, y, w, h, r); r = Math.min(r, w / 2, h / 2); g.moveTo(x + r, y); g.arcTo(x + w, y, x + w, y + h, r); g.arcTo(x + w, y + h, x, y + h, r); g.arcTo(x, y + h, x, y, r); g.arcTo(x, y, x + w, y, r); g.closePath(); }
 
@@ -18,8 +25,8 @@ function rr(g, x, y, w, h, r) { g.beginPath(); if (g.roundRect) return g.roundRe
  */
 export async function balanceCard(d) {
   await Promise.all(['800 64px "Bricolage Grotesque"', '600 32px Inter'].map((f) => document.fonts?.load(f).catch(() => {})));
-  const rows = d.rows.slice(0, 7), ppl = d.people.slice(0, 6);
-  const H = Math.max(1350, 520 + (rows.length || 1) * 118 + (ppl.length ? 120 + Math.ceil(ppl.length / 2) * 96 : 0) + 140);
+  const rows = d.rows.slice(0, 20), ppl = d.people.slice(0, 30); // a longer picture is hard to read in a chat
+  const H = Math.max(1350, 520 + (rows.length || 1) * 118 + (ppl.length ? 120 + Math.ceil(ppl.length / 2) * 96 : 0) + (d.rows.length > rows.length ? 40 : 0) + (d.people.length > ppl.length ? 40 : 0) + 140);
   const cv = document.createElement('canvas');
   cv.width = W; cv.height = H;
   const g = cv.getContext('2d');
@@ -53,11 +60,11 @@ export async function balanceCard(d) {
     g.font = `800 40px ${D}`; const aw = g.measureText(amt).width;
     g.textAlign = 'right'; g.fillText(amt, W - PAD - 32, y + 62); g.textAlign = 'left';
     g.font = `600 34px ${T}`;
-    g.fillText(fit(g, `${r.from}  →  ${r.to}`, W - PAD * 2 - aw - 96), PAD + 32, y + (r.upi ? 48 : 60));
+    g.fillText(pair(g, r.from, r.to, W - PAD * 2 - aw - 96), PAD + 32, y + (r.upi ? 48 : 60));
     if (r.upi) { g.font = `500 24px ${T}`; g.fillStyle = C.muted; g.fillText(fit(g, `UPI ${r.upi}`, W - PAD * 2 - aw - 96), PAD + 32, y + 80); }
     y += 118;
   }
-  if (d.rows.length > rows.length) { g.font = `500 26px ${T}`; g.fillStyle = C.muted; g.fillText(`+ ${d.rows.length - rows.length} more in the app`, PAD, y + 10); y += 40; }
+  if (d.rows.length > rows.length) { g.font = `500 26px ${T}`; g.fillStyle = C.muted; g.fillText(`+ ${d.rows.length - rows.length} more payments`, PAD, y + 10); y += 40; }
 
   // per person
   if (ppl.length) {
@@ -67,9 +74,11 @@ export async function balanceCard(d) {
     ppl.forEach((p, i) => {
       const x = PAD + (i % 2) * (cw + 24), yy = y + Math.floor(i / 2) * 96;
       g.fillStyle = C.card; rr(g, x, yy, cw, 80, 22); g.fill();
-      g.font = `600 30px ${T}`; g.fillStyle = C.text; g.fillText(fit(g, p.name, cw - 200), x + 24, yy + 51);
+      g.font = `800 32px ${D}`; const nw = g.measureText(p.net).width;
+      g.font = `600 30px ${T}`; g.fillStyle = C.text; g.fillText(fit(g, p.name, cw - 68 - nw), x + 24, yy + 51);
       g.textAlign = 'right'; g.font = `800 32px ${D}`; g.fillStyle = p.sign > 0 ? C.pos : p.sign < 0 ? C.neg : C.muted; g.fillText(p.net, x + cw - 24, yy + 52); g.textAlign = 'left';
     });
+    if (d.people.length > ppl.length) { g.font = `500 26px ${T}`; g.fillStyle = C.muted; g.fillText(`+ ${d.people.length - ppl.length} more people`, PAD, y + Math.ceil(ppl.length / 2) * 96 + 20); }
   }
 
   g.font = `500 26px ${T}`; g.fillStyle = C.muted; g.fillText(d.footer, PAD, H - PAD);

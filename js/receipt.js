@@ -47,14 +47,34 @@ export async function cleanForOcr(blob) {
   const d = img.data, hist = new Uint32Array(256);
   for (let i = 0; i < d.length; i += 4) { const y = (d[i] * 299 + d[i + 1] * 587 + d[i + 2] * 114) / 1000 | 0; d[i] = y; hist[y]++; }
   const n = d.length / 4;
-  let lo = 0, hi = 255, acc = 0;
-  while (lo < 255 && (acc += hist[lo]) < n * 0.02) lo++;
-  acc = 0;
-  while (hi > 0 && (acc += hist[hi]) < n * 0.02) hi--;
+  const dark = (part) => { let v = 0, acc = 0; while (v < 255 && (acc += hist[v]) < n * part) v++; return v; }, light = (part) => { let v = 255, acc = 0; while (v > 0 && (acc += hist[v]) < n * part) v--; return v; };
+  let lo = dark(0.02), hi = light(0.02);
+  // A screenshot is mostly empty: under 2% of it is ink, and that share would take the paper itself for the ink.
+  if (hi - lo < 60) { lo = dark(0.001); hi = light(0.001); }
   const span = Math.max(1, hi - lo);
   for (let i = 0; i < d.length; i += 4) { const v = Math.max(0, Math.min(255, ((d[i] - lo) * 255) / span)); d[i] = d[i + 1] = d[i + 2] = v; }
   g.putImageData(img, 0, 0);
   return c;
+}
+
+/** The reader does not know the rupee sign and makes it a 3, 2, % or T, so ₹320 became 3,320. Its shape tells: two flat bars on top and one thin leg. */
+export function isRupee(px, W, H, paper) {
+  let ink = 0; for (let i = 0; i < W * H * 4; i += 4) ink = Math.max(ink, Math.abs(px[i] - paper));
+  const wide = (from, to) => { let most = 0; for (let y = Math.floor(from * H); y < Math.ceil(to * H) && y < H; y++) for (let x = 0, n = 0; x < W; x++) { n = Math.abs(px[(y * W + x) * 4] - paper) > ink * 0.45 ? n + 1 : 0; most = Math.max(most, n); } return most / W; };
+  return ink > 50 && W > 5 && H > 10 && W < H && W > H * 0.5 && wide(0, 0.16) >= 0.86 && wide(0.2, 0.42) >= 0.86 && wide(0.9, 1) <= 0.55;
+}
+function withRupees(data, img) {
+  const g = img.getContext?.('2d'); if (!g || !data.lines?.length) return data.text;
+  let seen = false;
+  const lines = data.lines.map((l) => l.words.map((w) => {
+    const at = /^[-+(]/.test(w.text) ? 1 : 0, s = w.symbols?.[at]; if (!s || !/^[-+(]?[32%¥€£XRTIZF?&]\d/.test(w.text)) return w.text; // a 7 has the same flat top, and is never what the sign is read as
+    const { x0, y0, x1, y1 } = s.bbox; if (x1 <= x0 || y1 <= y0) return w.text;
+    const paper = g.getImageData(Math.max(0, x0 - 6), Math.max(0, y0 - 6), 1, 1).data[0];
+    if (!isRupee(g.getImageData(x0, y0, x1 - x0, y1 - y0).data, x1 - x0, y1 - y0, paper)) return w.text;
+    seen = true; return w.text.slice(0, at) + '₹' + w.text.slice(at + 1);
+  }));
+  // Once a picture is known to use the sign, a stray letter in front of an amount is the sign too.
+  return lines.map((ws) => ws.map((t) => (seen ? t.replace(/^([-+]?)[%¥XRTIZ](?=\d[\d,]*(?:\.\d+)?$)/, '$1₹') : t)).join(' ')).join('\n');
 }
 
 export async function ocr(blob, onProgress) {
@@ -65,10 +85,10 @@ export async function ocr(blob, onProgress) {
     T.createWorker('eng', 1, { logger: (m) => m.status === 'recognizing text' && onProgress?.(m.progress), errorHandler: () => no(lost('scanner')) }).then(ok, () => no(lost('scanner')));
   });
   try {
-    // PSM 4: one column of text of varying sizes, which is what a bill is.
-    await w.setParameters({ tessedit_pageseg_mode: '4', preserve_interword_spaces: '1' });
+    // PSM 6: one block of text, so the prices on the right stay on the line of their dish.
+    await w.setParameters({ tessedit_pageseg_mode: '6', preserve_interword_spaces: '1' });
     const { data } = await w.recognize(img);
-    return data.text;
+    return withRupees(data, img);
   } finally { w.terminate(); }
 }
 
@@ -92,9 +112,11 @@ export function pdfLines(items) {
     if (!it.str?.trim()) continue;
     const x = it.transform[4], y = it.transform[5];
     const row = rows.find((r) => Math.abs(r.y - y) < 4);
-    row ? row.w.push([x, it.str]) : rows.push({ y, w: [[x, it.str]] });
+    row ? row.w.push([x, it.str, it.width]) : rows.push({ y, w: [[x, it.str, it.width]] });
   }
-  return rows.sort((a, b) => b.y - a.y).map((r) => r.w.sort((a, b) => a[0] - b[0]).map((w) => w[1].trim()).join(' ')).join('\n');
+  // "con" + "fi" + "rmed" touch each other: one word, cut by the font.
+  const words = (w) => w.sort((a, b) => a[0] - b[0]).reduce((t, [x, str, width], i, all) => { const p = all[i - 1], touch = p && p[2] > 0 && x - (p[0] + p[2]) < 0.6 && /\p{L}$/u.test(p[1]) && /^\p{L}/u.test(str); return t + (i && !touch ? ' ' : '') + str.trim(); }, '');
+  return rows.sort((a, b) => b.y - a.y).map((r) => words(r.w)).join('\n');
 }
 export const isPdf = (f) => f.type === 'application/pdf' || /\.pdf$/i.test(f.name || '');
 export const KEEP_PAGES = 10;
@@ -148,9 +170,35 @@ export async function readFile(file, onProgress, onImage) {
   return { text: await ocr(image, onProgress), image };
 }
 
-const TOTAL_RE = /\b(grand\s*total|net\s*(amount|payable|total)|total\s*(amount|payable|due)?|amount\s*(payable|due)|to\s*pay|bill\s*amount|balance\s*due)\b/i;
-const EXTRA_RE = /\b(c?gst|sgst|igst|vat|tax|service\s*(charge|tax)?|s\.?c\.?|tip|packing|packaging|delivery|round(ing)?\s*off|discount|cess|convenience|platform\s*fee)\b/i;
-const SKIP_RE = /\b(sub\s*total|subtotal|cash|change|card|upi|paid|tender|qty|rate|amount\s*$|invoice|bill\s*no|table|gstin|fssai|phone|tel|date|time|thank|visit|cashier|order\s*no|kot|token)\b/i;
+// What a line says before its price. "Total Veg Platter", "Tip Top Mocktail", "Tender Coconut" and "Date Shake" are dishes.
+const FINAL_RE = /\b(?:grand\s*total|net\s*(?:amount|amt|payable|total)|(?:total\s*)?(?:amount|amt)\s*(?:payable|due)|total\s*(?:payable|due|to\s*pay)|to\s*pay|bill\s*(?:amount|amt|total)|balance\s*due|payable\s*(?:amount|amt))\b|^\s*(?:due|net|payable)\s*[:=]?\s*$/i;
+const TOTAL_RE = /\btotal\b(?!\s*(?:no\b|nos\b|qty|quantity|items?|pcs|covers|sav|tax|gst|disc|points|persons?|pax|guests?|people))(?!\s+(?!(?:amount|amt|bill|value|price|cost|charges?|invoice|fare|rent|order|paid|inr|rs|incl|including|with|after|for|of|rupees)\b)[a-z]{3,})/i;
+const COUNT_RE = /\btotal\s*(?:no\b|nos\b|qty|quantity|items?|pcs|covers|sav\w*|tax(?:es)?|gst|disc\w*|points|persons?|pax|guests?|people)|^\s*(?:food|liquor|bar|beverages?|drinks?|kitchen)\s*total\b|^\s*mrp\b|\btaxable\b|\byou(?:r|'ve)?\s*(?:total\s*)?sav|\bpoints\s*(?:earned|balance)/i;
+const SUB_RE = /sub\s*-?\s*total|\bnet\s*sales?\b|\bgross\s*(?:amt|amount|total)\b/i;
+const LESS_RE = /\b(?:disc(?:ount)?|savings?|less|coupon|promo(?:code)?)\b/i;
+const EXTRA_RE = /\b(?:[csi]?gst|(?:state|central|service|luxury|sales)\s*tax|tax(?:es)?|cess|service\s*(?:ch\w*|fee)|s\.\s?c\.?|packing|packaging|delivery\s*(?:ch\w*|fee|partner\s*fee)?|round(?:ing|ed)?(?:\s*[-.]?\s*off)?(?=\s*[-+:.]*\s*$)|convenience|platform\s*fee|handling|donation)\b|\bvat\b(?!\s*69)|^\s*(?:tips?|s\.?c|delivery|gratuity)\b(?!\s+[a-z]{3})/i;
+const ADVANCE_RE = /\b(?:advance|prepaid|deposit\s*(?:paid|received)|already\s*paid)\b/i;
+const SKIP_RE = /\b(?:advance|prepaid|deposit\s*(?:paid|received)|already\s*paid|subtotal|tendered|invoice|bill\s*(?:no|date|time)|gstin|fssai|phone|cashier|order\s*(?:no|id)|kot|token|thank|visit\s*(?:us|again)|wi-?fi|password|google\s*pay|g-?pay|phone\s*pe|paytm|upi|settlement|hsn|amount\s*received|amount\s*paid|paid\s*(?:by|via|amount|in)|ref(?:erence)?\s*(?:no|id)?[.:]*\s*$|(?:qty|rate|amount)\s*$|copy\s*$|page\s*\d)|^\s*(?:cash|change|card|online|paid|tel|ph|mob(?:ile)?|date|time|table|tender|balance|received|reg|pos|state\s*code|pin|txn|auth)\b(?!\s+[a-z]{3,})|^\s*(?:cash|change|card|balance|debit|credit)\s*(?:paid|received|returned|back|due|card|x+\b)/i;
+// A number that names the paper, not a price: "Receipt No: 881", "Trip ID 88213", "12 Dec 2026", "Rate/ltr 96.72".
+const PAPER_RE = /(?:\b(?:no|nos|id|dt|number|date|on|txn|tbl)\b\s*[.:]*|#)\s*$|^\s*(?:bill|receipt|rcpt|check|chk|invoice|order|ord|trip|booking)\b[^a-z]*$|\b(?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*[\s,'-]*$/i, METER_RE = /^\s*(?:rate\s*\/|volume|density|vehicle|nozzle|odometer|km\b)/i;
+// A count or a number at the top of a bill, never a price: "Covers: 4", "Steward: Raju 2", "Room 204".
+const HEAD_RE = /^\s*(?:covers?|pax|guests?|persons?|steward|waiter|captain|server|counter|floor|room|shop|plot|house|customer|cust|member|station|dine\s*in|take\s*away|section|user|session|terminal|reg|state)\s*(?:(?:no|id|code|name)\b\.?)?\s*(?:[:#.-].*)?$/i;
+/** "Grand Tota1" and "C6ST" as they were printed, to tell what the line is. */
+const printed = (l) => l.replace(/[a-z]*\d+[a-z\d]*/gi, (w) => (!/[a-z]{2}/i.test(w) ? w : /^[csi]?[6g][s5]t$/i.test(w) ? 'GST' : w.replace(/1/g, 'l').replace(/0/g, 'o')));
+/** Name of a dish from a line, without its serial number, tax code, count and rate. */
+function dishName(label, amt) {
+  let t = label.replace(/^\s*\d{1,3}\s*[.)]\s*/, '').replace(/^\s*\d{1,3}\s*(?:x\s+|[-.)]\s*|\s)(?!up\b)/i, '').split(' ').filter(Boolean);
+  const number = (w) => (/^(?:₹|rs\.?)?\d[\d,]*(?:\.\d+)?$/i.test(w || '') ? parseFloat(w.replace(/[^\d.]/g, '')) : null), mark = (w) => /^(?:x|@|nos?\.?|pcs?\.?|rs\.?|₹)$/i.test(w || '');
+  const pop = () => { while (mark(t[t.length - 1])) t.pop(); return number(t[t.length - 1]); };
+  if (/^\d{4,8}$/.test(t[0]) && t.length > 1) t.shift();
+  const last = pop();
+  if (last != null && t.length > 1) {
+    const kept = [...t]; t.pop();
+    const before = pop();
+    if (before != null && Math.abs(before * last - amt / 100) < 0.02 && t.length > 1) { t.pop(); pop(); if (/^\d{4,8}$/.test(t[t.length - 1]) && t.length > 1) t.pop(); } else if (before == null) t = t.length ? t : kept;
+  }
+  return t.join(' ').replace(/[\s:.,=-]+$/, '').trim();
+}
 
 // OCR confuses letters and digits inside prices: O/o->0, l/I/|->1, S->5, B->8. "420,00" is 420.00.
 export const fixDigits = (t) => t.replace(/[oO]/g, '0').replace(/[lI|]/g, '1').replace(/S/g, '5').replace(/B/g, '8');
@@ -167,25 +215,59 @@ export function findDate(text, now = Date.now()) {
 
 /** @returns {{items:{name,amount}[], extras:{name,amount}[], total:number|null}} amounts in paise */
 export function parseReceipt(text) {
-  const items = [], extras = [];
-  let total = null, sub = null, afterSub = false;
-  for (let raw of text.split(/\n+/)) {
-    const line = raw.replace(/[|_~*`"]/g, ' ').replace(/\s+/g, ' ').trim();
+  const items = [], extras = [], rows = [];
+  for (const raw of text.split(/\n+/)) {
+    const line = raw.replace(/[|_~*`"“”]/g, ' ').replace(/^\s*[‘’']\s*/, '').replace(/(\d)\. (?=\d\d\s*$)/, '$1.').replace(/\s+/g, ' ').trim();
     if (line.length < 3) continue;
     // last money-looking number on the line
-    const m = line.match(/(-?[\dOoSB][\dOoSBlI|,]*(?:[.,][\dOo]{2})?)\s*(?:\/-|rs|inr|₹)?\s*$/i);
+    const m = line.match(/(?:^|\s|₹|\b(?:rs|inr)|\.(?=\s?\d)|:|-(?=\s))([-+]?\s?[\dOoSB][\dOoSBlI|,]*(?:[.,][\dOo]{1,2})?)(\s*(?:\/-|rs|inr|₹)|-)?\s*$/i);
     if (!m || !/\d/.test(m[1])) continue;
-    const amt = Math.round(num(m[1]) * 100);
-    if (!isFinite(amt) || amt === 0 || Math.abs(amt) > (/[,.]/.test(m[1]) ? 1e9 : 1e7)) continue; // a bare 7-digit number is an id, not a price
-    let name = line.slice(0, m.index).replace(/(₹|rs\.?|inr)\s*$/i, '').replace(/\s+\d+(\.\d+)?\s*(x|@|nos?|pcs?)?\s*\d*(\.\d+)?\s*$/i, '').replace(/^[\d.)\s-]+/, '').trim();
-    if (/sub\s*-?\s*total/i.test(line)) { sub = amt; afterSub = true; continue; }
-    if (TOTAL_RE.test(line)) { total = Math.max(total || 0, amt); afterSub = false; continue; }
-    // Between "Sub Total" and "Grand Total" every priced line is a tax or charge, even when OCR mangles its label.
-    if (afterSub && !EXTRA_RE.test(line)) { extras.push({ name: /[a-z]{3}/i.test(name) ? name : 'Tax / charges', amount: amt }); continue; }
-    if (EXTRA_RE.test(line)) { extras.push({ name: name || 'Tax', amount: /discount/i.test(line) ? -Math.abs(amt) : amt }); continue; }
-    if (SKIP_RE.test(name) || name.length < 2 || !/[a-z]{2}/i.test(name)) continue;
-    items.push({ name: name.replace(/\b\w/g, (c) => c.toUpperCase()).slice(0, 40), amount: amt });
+    if (/\d$/.test(line.slice(0, m.index)) && line[m.index] === ':') continue; // a time
+    const amt = Math.round(num(m[1].replace(/[+\s]/g, '')) * 100) * (m[2] === '-' ? -1 : 1), plain = !/[.,]/.test(m[1]);
+    if (!isFinite(amt) || amt === 0 || Math.abs(amt) > (plain ? 1e7 : 1e9)) continue; // a bare 7-digit number is an id, not a price
+    rows.push({ line, amt, plain, label: line.slice(0, m.index).replace(/(?:₹|\b(?:rs\.?|inr))\s*$/i, '').trim() });
   }
+  const kindOf = ({ label: read, plain, amt }) => {
+    const label = printed(read);
+    if (SUB_RE.test(label)) return 'sub';
+    if (/^\s*(?:कुल|जोड़|टोटल)/u.test(label)) return 'total';
+    if (/^\s*(?:total\s*)?items?\s*[:.]?\s*\d+\s*(?:total\s*)?qty\b/i.test(label)) return plain ? 'skip' : 'total'; // "Items: 4 Qty: 8 485.00"
+    if (COUNT_RE.test(label) || METER_RE.test(label) || (plain && PAPER_RE.test(label))) return 'skip';
+    if (FINAL_RE.test(label)) return 'final';
+    if (TOTAL_RE.test(label) || /^\s*(?:amount|amt)\s*[:=]?\s*$/i.test(label)) return 'total';
+    if (SKIP_RE.test(label) || (plain && HEAD_RE.test(label))) return 'skip';
+    return LESS_RE.test(label) || (amt < 0 && !EXTRA_RE.test(label)) ? 'less' : EXTRA_RE.test(label) ? 'extra' : 'dish';
+  };
+  rows.forEach((r) => { r.kind = kindOf(r); });
+  // A bill can print a total before the discount and another after it: the later, smaller one counts when a discount stands between them.
+  let at = -1;
+  rows.forEach((r, i) => {
+    if (r.kind !== 'final' && r.kind !== 'total') return;
+    const less = at >= 0 && rows.slice(at + 1, i).some((x) => x.kind === 'less' || (x.kind === 'extra' && x.amt < 0));
+    if (at < 0 || r.amt >= rows[at].amt || less) at = i;
+  });
+  // "Total 9,300, GST 1,116, Advance paid 3,000, Net payable 7,416": the stay cost 10,416, the last number is only what was left to pay.
+  const adv = at >= 0 ? rows.findIndex((r, i) => i > at && r.kind === 'skip' && ADVANCE_RE.test(r.label)) : -1, left = adv > 0 ? rows.slice(adv + 1).find((r) => r.kind === 'final' || r.kind === 'total') : null;
+  const more = left ? rows.slice(at + 1, adv).reduce((a, r) => a + (r.kind === 'extra' ? r.amt : 0), 0) : 0;
+  if (more && Math.abs(rows[at].amt + more - Math.abs(rows[adv].amt) - left.amt) <= 100) { rows[at].kind = 'sub'; rows.splice(adv, 0, { label: '', amt: rows[at].amt + more, kind: 'final' }); at = adv; }
+  // The word Total itself can be misread: the last price that is the sum of all the others is the total.
+  if (at < 0) { const d = rows.filter((r) => r.kind !== 'skip'), end0 = d[d.length - 1]; if (d.length > 2 && end0.kind === 'dish' && d.slice(0, -1).reduce((a, r) => a + r.amt, 0) === end0.amt) { end0.kind = 'total'; at = rows.indexOf(end0); } }
+  const total0 = at >= 0 ? rows[at].amt : null, isDish = (r) => r.kind === 'dish' && /\p{L}{2}/u.test(dishName(r.label, r.amt));
+  let sub = null, subAt = -1;
+  rows.forEach((r, i) => { if (r.kind === 'sub' && (at < 0 || i < at)) { sub = r.amt; subAt = i; } });
+  if (sub == null) { const first = rows.findIndex((r, i) => i < at && (r.kind === 'total' || r.kind === 'final')); if (first > 0 && rows.slice(first + 1, at).some((r) => r.kind === 'less' || r.kind === 'extra')) { sub = rows[first].amt; subAt = first; } }
+  // What is printed under the total is how it was paid, unless the dishes are down there.
+  const end = at >= 0 && rows.slice(0, at).some(isDish) ? at : rows.length;
+  rows.slice(0, end).forEach((r, i) => {
+    if (['sub', 'skip', 'final', 'total'].includes(r.kind)) return;
+    // Between "Sub Total" and "Grand Total" every priced line is a tax or charge, even when OCR mangles its label.
+    if (r.kind !== 'dish' || (subAt >= 0 && i > subAt && end === at)) { extras.push({ name: /[a-z]{3}/i.test(r.label) ? r.label.replace(/[\s:+-]+$/, '') : 'Tax / charges', amount: r.kind === 'less' ? -Math.abs(r.amt) : r.amt }); return; }
+    const name = dishName(r.label, r.amt);
+    if (r.amt > 0 && /\p{L}{2}|\p{L}\p{M}/u.test(name)) items.push({ name: name.replace(/\b\w/g, (c) => c.toUpperCase()).slice(0, 40), amount: r.amt });
+  });
+  // A free dish is taken off above the sub total, unless the dishes are printed at their lower price.
+  if (sub != null && Math.abs(items.reduce((a, x) => a + x.amount, 0) - sub) > 100) sub += rows.slice(0, subAt).reduce((a, x) => a + (x.kind === 'less' ? Math.abs(x.amt) : 0), 0);
+  let total = total0;
   let itemSum = items.reduce((s, i) => s + i.amount, 0);
   // Printed Sub Total is the truth for items: a shortfall means OCR dropped a line. Keep the
   // split exact with a placeholder the user can rename, instead of silently losing money.
@@ -198,8 +280,9 @@ export function parseReceipt(text) {
   // Tax lines are the most mangled part of a bill; when both totals are printed, trust them.
   let extraSum = extras.reduce((s, e) => s + e.amount, 0);
   if (sub != null && total != null && total >= sub) extraSum = total - sub;
+  if (total != null && total <= 0) total = null;
   const totalRead = total != null;
-  if (total == null) total = (sub || itemSum) + extraSum || null;
+  if (total == null) total = Math.max(0, (sub || itemSum) + extraSum) || null;
   const merchant = (text.split(/\n+/).map((l) => l.trim()).find((l) => /[a-z]{3}/i.test(l) && !SKIP_RE.test(l) && !/\d{3,}/.test(l)) || '').replace(/[^\w &'.-]/g, '').trim().slice(0, 40);
   // diff > 0: the bill says more than the items we read (a line was missed or misread)
   const diff = total != null ? total - itemSum - extraSum : 0;

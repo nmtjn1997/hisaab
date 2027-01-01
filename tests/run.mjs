@@ -6,8 +6,8 @@ import { mkdtempSync, readdirSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import assert from 'node:assert/strict';
-import { parseExpense, sayAgain, splitExpenses, correctName, fixSaid, sameSound } from '../js/parse.js';
-import { computeOwed, balances, simplify, allocate, sumVals, fmt } from '../js/money.js';
+import { parseExpense, sayAgain, splitExpenses, correctName, fixSaid, sameSound, splitNames, loanDoubt, payerDoubt } from '../js/parse.js';
+import { computeOwed, balances, pairwise, simplify, allocate, sumVals, fmt } from '../js/money.js';
 
 const people = [
   { id: 'me', name: 'Namit' },
@@ -243,7 +243,7 @@ t('simplify settles everything', () => {
 process.on("exit", () => console.log(`${n} passed`));
 
 import { assignItems } from '../js/parse.js';
-import { parseReceipt } from '../js/receipt.js';
+import { parseReceipt, isRupee, pdfLines } from '../js/receipt.js';
 t('assign items by text', () => {
   const items = [{ name: 'Paneer Pizza', amount: 40000, who: ['me', 'dee', 'rah'] }, { name: 'Beer', amount: 30000, who: ['me', 'dee', 'rah'] }, { name: 'Coke', amount: 6000, who: ['me', 'dee', 'rah'] }];
   const r = assignItems('Deepak had the pizza, beer me and rahul, rest everyone', items, ctx);
@@ -376,6 +376,240 @@ t('ocr digit fixes and comma decimals', () => {
   assert.equal(r.diff, 0);
   assert.equal(fixDigits('l2O'), '120');
 });
+t('money: another currency is noticed, the group\'s own and a weight are not', async () => {
+  const { otherMoney } = await import('../js/parse.js');
+  for (const [text, cur, want] of [['dinner 50 dollars', '₹', 'dollars'], ['museum €20', '₹', 'euros'], ['THB 300 cab', '₹', 'baht'], ['shopping 40 pounds', '₹', 'pounds'], ['2 pounds chicken 300', '₹', null], ['dinner rs 500', '₹', null], ['dinner ₹500', '$', 'rupees'], ['dinner 50 dollars', 'S$', null], ['dinner 500 rupees', 'NPR ', null], ['papers 300, dinner 200', '$', null], ['', '₹', null]]) assert.equal(otherMoney(text, cur), want, text + ' in ' + cur);
+});
+t('money: another currency said in words, in Hindi, with a country or with cents', async () => {
+  const { otherMoney } = await import('../js/parse.js'), ctx = { people: [{ id: 'me', name: 'Namit' }, { id: 'r', name: 'Rahul' }], members: ['me', 'r'], me: 'me' };
+  for (const [text, amount, name, want] of [['dinner fifty dollars', 50, 'Dinner', 'dollars'], ['dinner do sau dirham', 200, 'Dinner', 'dirhams'], ['taxi 300 thai baht', 300, 'Taxi', 'baht'], ['hotel 2 thousand baht', 2000, 'Hotel', 'baht'], ['डिनर पचास डॉलर', 50, 'Dinner', 'dollars'], ['टैक्सी तीन सौ बाट', 300, 'Taxi', 'baht'], ['cab 12 dollars 50 cents', 12.5, 'Cab', 'dollars'], ['dinner dollar 50', 50, 'Dinner', 'dollars'], ['2 pounds chicken 300', 300, null, null], ['डिनर 500 रुपये', 500, 'Dinner', null]]) {
+    const r = parseExpense(text, ctx); assert.deepEqual([r.amount, otherMoney(text, '₹')], [amount * 100, want], text); if (name) assert.equal(r.desc, name, text);
+  }
+});
+t('a count and a price both said in words: "two kilos chicken three hundred"', () => {
+  const ctx = { people: [{ id: 'me', name: 'Namit' }, { id: 'r', name: 'Rahul' }], members: ['me', 'r'], me: 'me' };
+  const read = (x) => splitExpenses(x, ctx).map((p) => parseExpense(p, ctx).amount / 100);
+  for (const [text, want] of [['two beers three hundred', [300]], ['two kilos chicken three hundred', [300]], ['three coffees ninety', [90]], ['five plates momos one fifty', [150]], ['two beers three hundred twenty five paid by Rahul', [325]], ['cab one fifty', [150]], ['two beers three hundred and three pizzas nine hundred', [300, 900]], ['two kilos chicken three hundred paid by Rahul and cab one hundred fifty', [300, 150]]]) assert.deepEqual(read(text), want, text);
+});
+t('a price in words reads the same as in digits, whatever is said around it', () => {
+  const names = ['Rahul', 'Priya', 'Deepak'], people = [{ id: 'me', name: 'Namit' }, ...names.map((n) => ({ id: n[0], name: n }))], ctx = { people, members: people.map((p) => p.id), me: 'me' };
+  const read = (x) => splitExpenses(x, ctx).map((p) => { const r = parseExpense(p, ctx); return [r.kind, r.amount, r.paid, r.split, r.desc]; });
+  for (const [words, digits] of [['Priya and Rahul owe me four hundred each for tickets', 'Priya and Rahul owe me 400 each for tickets'], ['cab eight hundred, eight hundred fifty actually', 'cab 800, 850 actually'], ['ferry sixty rupees each paid by Rahul', 'ferry 60 rupees each paid by Rahul'], ['snacks one hundred and fifty for Rahul and two hundred for Priya', 'snacks 150 for Rahul and 200 for Priya'], ['breakfast for two five hundred me and Rahul', 'breakfast for two 500 me and Rahul'], ['lunch for four eighteen hundred', 'lunch for four 1800'], ['Deepak put two thousand three hundred for the scooty rent', 'Deepak put 2300 for the scooty rent'], ['villa one lakh twenty thousand paid by Deepak', 'villa 120000 paid by Deepak'], ['saade three lakh ka package', 'saade 3 lakh ka package']]) assert.deepEqual(read(words), read(digits), words);
+  assert.deepEqual(parseExpense('dinner 900 fifty fifty with Rahul', ctx).amount, 90000);
+});
+t('pause sounds change nothing: "Rahul uh ko chhodke" still leaves Rahul out', () => {
+  const names = ['Rahul', 'Priya', 'Deepak'], people = [{ id: 'me', name: 'Namit' }, ...names.map((n) => ({ id: n[0], name: n }))], ctx = { people, members: people.map((p) => p.id), me: 'me' };
+  const read = (x, c = ctx) => splitExpenses(x, c).map((p) => { const r = parseExpense(p, c); return [r.kind, r.amount, r.paid, r.split, r.desc]; });
+  for (const [said, plain] of [['Rahul uh ko chhodke dinner 1800', 'Rahul ko chhodke dinner 1800'], ['2 uh rooms 3500 each by Rahul', '2 rooms 3500 each by Rahul'], ['2, um, rooms 3500 each by Rahul', '2 rooms 3500 each by Rahul'], ['three uh hundred fifty for ice cream', '350 for ice cream'], ['dinner 1200 hmm paid by Rahul umm', 'dinner 1200 paid by Rahul'], ['cab 800 paid by Rahul, uh remove Priya', 'cab 800 paid by Rahul, remove Priya'], ['प्रिया अं के अलावा सबका टिकट 900', 'प्रिया के अलावा सबका टिकट 900'], ['nashta 260 sirf mera aur Priya ka bas', 'nashta 260 sirf mera aur Priya ka']]) assert.deepEqual(read(said), read(plain), said);
+  const um = { ...ctx, people: [...people, { id: 'um', name: 'Um' }], members: [...ctx.members, 'um'] }; assert.deepEqual(parseExpense('dinner 900 paid by Um', um).payers, ['um']); // a friend's name
+  assert.equal(parseExpense('bas 50', ctx).desc, 'Bas');
+});
+t('a stutter or a filler changes nothing, words meant twice stay', () => {
+  const names = ['Rahul', 'Priya', 'Deepak', 'Amit'], people = [{ id: 'me', name: 'Namit' }, ...names.map((n) => ({ id: n[0], name: n }))], ctx = { people, members: people.map((p) => p.id), me: 'me' };
+  const read = (x) => splitExpenses(x, ctx).map((p) => { const r = parseExpense(p, ctx); return [r.kind, r.amount, r.paid, r.split, r.desc]; });
+  for (const [said, plain] of [['prawns 250 250 each for four paid by Deepak', 'prawns 250 each for four paid by Deepak'], ['dinner 2 thousand thousand', 'dinner 2 thousand'], ['Deepak ko ko chhod ke sabne ice cream khayi 360', 'Deepak ko chhod ke sabne ice cream khayi 360'], ['Rahul Rahul ne dinner dinner 900 diya', 'Rahul ne dinner 900 diya'], ['Rahul yaar ne petrol dalwaya 1000', 'Rahul ne petrol dalwaya 1000'], ['Deepak you know booked the cab for 1500', 'Deepak booked the cab for 1500'], ['Rahul like footed the bill for dinner 3600', 'Rahul footed the bill for dinner 3600'], ['basically cab 300 with Rahul yaar', 'cab 300 with Rahul']]) assert.deepEqual(read(said), read(plain), said);
+  assert.equal(parseExpense('tuk tuk 200', ctx).desc, 'Tuk tuk');
+  assert.deepEqual(Object.keys(parseExpense('dinner 900 paid by Rahul Rahul ko chhodkar', ctx).split.parts).sort(), ['A', 'D', 'P', 'me']);
+  assert.equal(parseExpense('dinner 800 matlab 900', ctx).amount, 90000);
+});
+t('a number that belongs to a name is not the price: "chicken 65 340", "7 Eleven 340"', () => {
+  const people = [{ id: 'me', name: 'Namit' }, { id: 'r', name: 'Rahul' }], ctx = { people, members: ['me', 'r'], me: 'me' };
+  const read = (x) => splitExpenses(x, ctx).map((p) => { const r = parseExpense(p, ctx); return [r.desc, r.amount / 100]; });
+  for (const [text, ...want] of [['chicken 65 340 paid by Rahul', ['Chicken 65', 340]], ['chicken sixty five three hundred forty', ['Chicken sixty five', 340]], ['7 eleven 340', ['7 eleven', 340]], ['Rahul paid 1250 for 100 pipers', ['100 pipers', 1250]], ['dolo 650 40', ['Dolo 650', 40]], ['chicken 65 280, beer 300', ['Chicken 65', 280], ['Beer', 300]],
+    ['chicken 65', ['Chicken', 65]], ['chicken 65, beer 300', ['Chicken', 65], ['Beer', 300]], ['club 50 cab 200', ['Club', 50], ['Cab', 200]], ['3 tablets 40 each', ['Tablets', 120]]]) assert.deepEqual(read(text), want, text);
+});
+t('names: Das is a friend and also ten, Sham also the evening; "raat ko" is nobody', () => {
+  const people = [{ id: 'me', name: 'Namit' }, { id: 'das', name: 'Das' }, { id: 'sham', name: 'Sham Rao' }, { id: 'p', name: 'Priya' }], ctx = { people, members: people.map((p) => p.id), me: 'me' };
+  const read = (x, c = ctx) => splitExpenses(x, c).map((p) => { const r = parseExpense(p, c); return [r.desc, r.amount / 100, Object.keys(r.paid).join(), Object.keys(r.split.parts).sort().join(), r.newNames.length]; }), all = 'das,me,p,sham';
+  for (const [text, ...want] of [['Scooty rent 800 paid by Das', ['Scooty rent', 800, 'das', all, 0]], ['hotel ka advance paanch hazaar Das ne diya', ['Hotel advance', 5000, 'das', all, 0]], ['Das ne das rupaye ki chai li', ['Chai', 10, 'das', all, 0]], ['petrol das sau Priya ne dala', ['Petrol', 1000, 'p', all, 0]], ['dinner 900 Das ko chhodke', ['Dinner', 900, 'me', 'me,p,sham', 0]],
+    ['chai 40 Sham ne di aur auto 120 Das ne diya', ['Chai', 40, 'sham', all, 0], ['Auto', 120, 'das', all, 0]], ['sham ko dinner 900', ['Dinner', 900, 'me', all, 0]], ['shaam ki chai 80 Priya ne di', ['Chai', 80, 'p', all, 0]]]) assert.deepEqual(read(text), want, text);
+  const two = { people: [people[0], people[3]], members: ['me', 'p'], me: 'me' };
+  for (const text of ['raat ko dinner 900', 'subah ko dinner 900', 'दोपहर को dinner 900', 'dinner 900 shaam ko']) assert.deepEqual(read(text, two), [['Dinner', 900, 'me', 'me,p', 0]], text);
+});
+t('a tailor, an office card and the tax are not new friends, unless a friend has that name', () => {
+  const people = [{ id: 'me', name: 'Namit' }, { id: 'r', name: 'Rahul' }], ctx = { people, members: ['me', 'r'], me: 'me' };
+  for (const text of ['tailor ko 500 diye', 'watchman ko tip 500', 'Rahul ne sabziwala ko 500 diye', 'dinner 500 paid by hdfc card', 'dinner 500 by company', 'dinner 500 with tax', 'dinner with service charge 500']) {
+    const r = parseExpense(text, ctx);
+    assert.deepEqual([r.amount, r.newNames, Object.keys(r.paid).join(), Object.keys(r.split.parts).sort().join()], [50000, [], /^Rahul/.test(text) ? 'r' : 'me', 'me,r'], text);
+  }
+  const bai = { people: [...people, { id: 'b', name: 'Bai' }], members: ['me', 'r', 'b'], me: 'me' };
+  assert.deepEqual(parseExpense('dinner 500 paid by Bai', bai).paid, { b: 50000 });
+});
+t('money going back: who gave it and who got it', () => {
+  const people = [{ id: 'me', name: 'Namit' }, { id: 'r', name: 'Rahul' }, { id: 'p', name: 'Priya' }], ctx = { people, members: ['me', 'r', 'p'], me: 'me' };
+  for (const [text, from, to] of [['Rahul ke 500 lauta diye', 'me', 'r'], ['Rahul se liye 500 wapas kar diye', 'me', 'r'], ['Rahul ka 500 chuka diya', 'me', 'r'], ['Rahul received 500 from me', 'me', 'r'], ['kal paid back Rahul 500', 'me', 'r'], ['upi 500 to Rahul for settling', 'me', 'r'], ['I owed Rahul 500 and paid it', 'me', 'r'],
+    ['Rahul ne 500 chukaye', 'r', 'me'], ['Rahul ne apna udhaar 500 chuka diya', 'r', 'me'], ['took 500 back from Rahul', 'r', 'me'], ['Priya se liye 500 Rahul ne wapas kiye', 'r', 'p'], ['Priya received 500 from Rahul', 'r', 'p']]) {
+    const r = parseExpense(text, ctx);
+    assert.deepEqual([r.kind, r.paid, Object.keys(r.split.parts), r.newNames], ['settle', { [from]: 50000 }, [to], []], text);
+  }
+  const dinner = parseExpense('Rahul ka 500 ka dinner maine diya', ctx), loan = parseExpense('Rahul se 500 udhaar liye', ctx);
+  assert.deepEqual([dinner.kind === 'settle', loan.paid], [false, { r: 50000 }]);
+});
+t('loans and "owes": who owes whom afterwards', () => {
+  const people = [{ id: 'me', name: 'Namit' }, { id: 'r', name: 'Rahul' }, { id: 'p', name: 'Priya' }], ctx = { people, members: ['me', 'r', 'p'], me: 'me' };
+  for (const [text, lender, owes] of [['Rahul ko 500 udhaar diye', 'me', 'r'], ['Rahul ne mujhse 500 udhaar liye', 'me', 'r'], ['Rahul borrowed 500 from me', 'me', 'r'], ['Rahul se 500 lene hain', 'me', 'r'], ['Rahul ko mujhe 500 dene hain', 'me', 'r'], ['Rahul still owes me 500', 'me', 'r'], ['Rahul ke 500 maine diye', 'me', 'r'],
+    ['Rahul lent me 500', 'r', 'me'], ['Rahul ko 500 dene hain', 'r', 'me'], ['I need to pay Rahul 500', 'r', 'me'], ['took a loan of 500 from Rahul', 'r', 'me'], ['Rahul ne mera 500 diya', 'r', 'me'], ['kal mera ticket 500 Rahul ne liya', 'r', 'me'],
+    ['Rahul ne Priya ko 500 udhaar diye', 'r', 'p'], ['Priya ne Rahul se 500 liye', 'r', 'p'], ['Priya needs to pay Rahul 500', 'r', 'p']]) {
+    const parts = splitExpenses(text, ctx), r = parseExpense(parts[0], ctx);
+    assert.deepEqual([parts.length, r.paid, computeOwed(r.amount, r.split), r.newNames], [1, { [lender]: 50000 }, { [owes]: 50000 }, []], text);
+  }
+});
+t('an expense and a loan in one breath are two entries, a share of a dinner is not', () => {
+  const people = [{ id: 'me', name: 'Namit' }, { id: 'r', name: 'Rahul' }, { id: 'p', name: 'Priya' }], ctx = { people, members: ['me', 'r', 'p'], me: 'me' };
+  for (const parts of [['chai 40 maine di', 'Rahul ko 500 udhaar diye'], ['Priya paid 1200 for cab', 'Rahul lent me 700'], ['I loaned Rahul 700', 'dinner 900'], ['hotel 5000', 'Rahul ne mere liye 700 diye'], ['lunch 600', 'Rahul ke 500 lauta diye']])
+    for (const join of [', ', ' and ', ' aur ']) assert.deepEqual([...splitExpenses(parts.join(join), ctx)], parts);
+  for (const text of ['dinner 900 and 200 for Rahul', 'dinner 900, Rahul paid 200']) assert.deepEqual([...splitExpenses(text, ctx)], [text]);
+});
+t('uneven shares: percent, parts, "rest", "double", "only", and who said nothing pays nothing', () => {
+  const people = [{ id: 'me', name: 'Namit' }, { id: 'r', name: 'Rahul' }, { id: 'p', name: 'Priya' }, { id: 'd', name: 'Deepak' }], ctx = { people, members: people.map((p) => p.id), me: 'me' };
+  const owed = (text) => { const r = parseExpense(text, ctx), o = computeOwed(r.amount, r.split); return [r.desc, r.amount / 100, Object.keys(r.paid).join(), ...['me', 'r', 'p', 'd'].map((k) => (o[k] || 0) / 100)]; };
+  for (const [tail, ...want] of [['60-40 with Rahul', 600, 400, 0, 0], ['60% mine 40% Rahul', 600, 400, 0, 0], ['Rahul 40% rest me', 600, 400, 0, 0], ['Rahul ka 400 baaki mera', 600, 400, 0, 0], ['I pay 600 rest Rahul', 600, 400, 0, 0], ['Rahul 3 shares me 1 share', 250, 750, 0, 0], ['one fourth mine rest Rahul', 250, 750, 0, 0],
+    ['Rahul half rest me and Priya', 250, 500, 250, 0], ['Rahul 500 me and Priya 250 each', 250, 500, 250, 0], ['Rahul double', 200, 400, 200, 200], ['Rahul 40% rest equal', 200, 400, 200, 200], ['Rahul 400 others 200 each', 200, 400, 200, 200], ['Rahul only 100 rest equal', 300, 100, 300, 300], ['everyone equal', 250, 250, 250, 250]])
+    for (const start of ['dinner 1000 ', 'dinner 1000 paid by me ']) assert.deepEqual(owed(start + tail), ['Dinner', 1000, 'me', ...want], start + tail);
+  assert.deepEqual(owed('Priya paid 1000 for dinner, Rahul 40% rest equal'), ['Dinner', 1000, 'p', 200, 400, 200, 200]);
+  for (const tail of ['split with everyone', 'Rahul 40% rest equal']) assert.ok(parseExpense(`tickets 1000 paid by Rohit ${tail}`, ctx).split.parts['new:rohit'], `a new payer shares too: ${tail}`);
+  assert.deepEqual(owed('dinner 100 Rahul 33% rest equal').slice(3).reduce((a, b) => a + b), 100);
+  for (const text of ['hotel 8000 half paid by me half by Rahul', 'dinner 1000 Rahul 700 Priya 200']) assert.notEqual(parseExpense(text, ctx).split.mode, 'percent', text);
+});
+t('several payers: how much each one put in, and everyone still shares', () => {
+  const people = [{ id: 'me', name: 'Namit' }, { id: 'r', name: 'Rahul' }, { id: 'p', name: 'Priya' }], ctx = { people, members: ['me', 'r', 'p'], me: 'me' };
+  for (const [text, paid] of [['dinner 1000 I paid 600 and Rahul 400', { me: 60000, r: 40000 }], ['dinner 1000, I paid 600 and Rahul 400 yesterday', { me: 60000, r: 40000 }], ['dinner 1000 paid 600 by me 400 by Rahul', { me: 60000, r: 40000 }], ['dinner 1000 I paid 60% Rahul paid 40%', { me: 60000, r: 40000 }], ['dinner 1000 600 cash by me 400 card by Rahul', { me: 60000, r: 40000 }],
+    ['dinner 1000, 700 by Rahul, 300 by Priya', { r: 70000, p: 30000 }], ['dinner 1000 me and Rahul both paid', { me: 50000, r: 50000 }], ['dinner 1000 maine aur Rahul ne aadha aadha diya', { me: 50000, r: 50000 }], ['dinner 1000 I paid 500, Rahul 300 and Priya 200', { me: 50000, r: 30000, p: 20000 }]]) {
+    const parts = splitExpenses(text, ctx), r = parseExpense(parts[0], ctx);
+    assert.deepEqual([parts.length, r.desc, r.paid, Object.keys(r.split.parts).sort().join(), r.split.mode], [1, 'Dinner', paid, 'me,p,r', 'equal'], text);
+  }
+  const shared = parseExpense('dinner 1000 paid by me, 60% mine 40% Rahul', ctx);
+  assert.deepEqual([shared.paid, shared.split.parts], [{ me: 100000 }, { me: 60, r: 40 }]);
+});
+t('loans, pay-backs and shares read the same with the amount in Hindi words and in Hindi script', () => {
+  const people = [{ id: 'me', name: 'Namit' }, { id: 'r', name: 'Rahul' }, { id: 'p', name: 'Priya' }, { id: 'd', name: 'Deepak' }], ctx = { people, members: people.map((p) => p.id), me: 'me' };
+  const all = [250, 250, 250, 250];
+  for (const [text, paid, owed] of [['Rahul ko ek hazaar udhaar diye', 'me', [0, 1000, 0, 0]], ['राहुल को एक हज़ार उधार दिए', 'me', [0, 1000, 0, 0]], ['राहुल के एक हज़ार लौटा दिए', 'me', [0, 1000, 0, 0]], ['राहुल को एक हज़ार देने हैं', 'r', [1000, 0, 0, 0]], ['Rahul se ek hazaar liye', 'r', [1000, 0, 0, 0]], ['राहुल ने एक हज़ार चुकाए', 'r', [1000, 0, 0, 0]],
+    ['dinner ek hazaar 60-40 with Rahul', 'me', [600, 400, 0, 0]], ['dinner ek hazaar 60 40 with Rahul', 'me', [600, 400, 0, 0]], ['dinner ek hazaar, Rahul ka chaar sau baaki mera', 'me', [600, 400, 0, 0]], ['डिनर एक हज़ार राहुल डबल', 'me', [200, 400, 200, 200]], ['dinner ek hazaar, sabka', 'me', all], ['किराना 1000 प्रिया लाई', 'p', all]]) {
+    const r = parseExpense(text, ctx), o = computeOwed(r.amount, r.split);
+    assert.deepEqual([r.amount, Object.keys(r.paid).join(), ['me', 'r', 'p', 'd'].map((k) => (o[k] || 0) / 100), r.newNames], [100000, paid, owed, []], text);
+  }
+});
+t('Hindi loans and pay-backs in any word order: ne, ko, se say who is who', () => {
+  const people = [{ id: 'me', name: 'Namit' }, { id: 'r', name: 'Rahul' }, { id: 'p', name: 'Priya' }], ctx = { people, members: ['me', 'r', 'p'], me: 'me' };
+  for (const [from, to, ...texts] of [['me', 'r', 'Rahul ko maine 500 udhaar diye', '500 udhaar diye Rahul ko', 'Rahul mujhse 500 le gaya', 'Rahul se mujhe 500 lene hain', 'Rahul ke upar 500 baaki hain', 'Rahul ke paise wapas kar diye 500', 'maine Rahul ka udhaar chuka diya 500', 'I have to take 500 from Rahul', 'gave 500 to Rahul as a loan', 'Rahul is supposed to give me 500'],
+    ['r', 'me', 'Rahul se maine 500 udhaar liye', 'Rahul ko 500 dene hai mujhe', 'mujhe Rahul ko 500 wapas dene hain', 'Rahul ke 500 dene hain mujhe', 'Rahul ne mere 500 lauta diye', '500 wapas mile Rahul se', 'Rahul gave me a loan of 500', 'I am yet to pay Rahul 500'],
+    ['r', 'p', 'Priya ne Rahul se 500 udhaar liya hai', 'Rahul gave Priya a loan of 500', 'Priya has to return 500 to Rahul', 'Rahul ne Priya ka 500 lauta diya']])
+    for (const text of texts) { const r = parseExpense(text, ctx); assert.deepEqual([r.paid, computeOwed(r.amount, r.split), r.newNames], [{ [from]: 50000 }, { [to]: 50000 }, []], text); }
+});
+t('a loan that is not clear is pointed out, a clear one and a plain expense are not', () => {
+  const people = [{ id: 'me', name: 'Namit' }, { id: 'r', name: 'Rahul' }, { id: 'p', name: 'Priya' }], ctx = { people, members: ['me', 'r', 'p'], me: 'me' }, doubt = (x) => loanDoubt(x, parseExpense(x, ctx), people);
+  for (const x of ['Rahul 500 udhaar', 'udhaar 500 Rahul', 'I lent 500 to Rahul and Priya', 'Rahul has given me back 500']) assert.equal(doubt(x), true, x);
+  for (const x of ['Rahul ko 500 udhaar diye', 'loan from Rahul 500', 'I am owed 500 by Rahul', 'Rahul ke 500 lauta diye', 'Priya and Rahul owe me 400 each for tickets', 'car loan emi 5000', 'wapas auto 200 Rahul ne', 'dinner 900', 'dinner 1000 Rahul owes 400 rest me']) assert.equal(doubt(x), false, x);
+});
+t('a name said last: asked whether they paid, a list of them is read as payers, and "Rahul paid" settles it', () => {
+  const people = [{ id: 'me', name: 'Namit' }, { id: 'r', name: 'Rahul' }, { id: 'p', name: 'Priya' }], ctx = { people, members: ['me', 'r', 'p'], me: 'me' }, ask = (x) => payerDoubt(x, parseExpense(x, ctx), people)?.text || '';
+  for (const [x, want] of [['chai 60 Rahul', 'chai 60 paid by Rahul'], ['60 chai Rahul', '60 chai paid by Rahul'], ['चाय 60 राहुल', 'चाय 60 paid by राहुल'], ['chai 60 with Rahul', ''], ['chai 60 Rahul and Priya', ''], ['chai 60 me Rahul', ''], ['udhaar 1200 Rahul', ''], ['chai 60 by Rahul', '']]) assert.equal(ask(x), want, x);
+  const read = (x) => splitExpenses(x, ctx).map((y) => { const d = parseExpense(y, ctx); return `${d.amount / 100} ${Object.keys(d.paid)} ${Object.keys(d.split.parts).length}`; }).join(' ; ');
+  assert.equal(read('chai 60 Rahul and lunch 200 Priya'), '60 r 3 ; 200 p 3'); assert.equal(read('chai 60 Rahul. Rahul paid'), '60 r 3');
+});
+t('who paid, who shares and a new amount said one after another: every order gives the same', () => {
+  const people = [{ id: 'me', name: 'Namit' }, { id: 'r', name: 'Rahul' }, { id: 'p', name: 'Priya' }, { id: 'd', name: 'Deepak' }], ctx = { people, members: ['me', 'r', 'p', 'd'], me: 'me' }, wrong = [];
+  const orders = (l) => (l.length < 2 ? [l] : l.flatMap((x, i) => orders([...l.slice(0, i), ...l.slice(i + 1)]).map((o) => [x, ...o])));
+  const read = (x) => { const l = splitExpenses(x, ctx), d = parseExpense(l[0], ctx); return [l.length, d.amount / 100, Object.keys(d.paid), Object.keys(d.split.parts).sort().join('+'), d.newNames.length].join(' '); };
+  for (const start of ['dinner 1200', 'Rahul paid 1200 for dinner']) for (const [pay, by] of [['Rahul paid', 'r'], ['Priya ne diya', 'p'], ['paid by Priya', 'p'], ['I paid', 'me'], ['Deepak paid', 'd']]) for (const [who, to] of [['without Deepak', 'me+p+r'], ["Deepak wasn't there", 'me+p+r'], ['Deepak ko hata do', 'me+p+r'], ['only me and Rahul', 'me+r'], ['only for Priya', 'p']]) for (const now of ['make it 1500', '1500 tha']) for (const o of orders([pay, who, now])) { const x = [start, ...o].join(', '), got = read(x); if (got !== `1 1500 ${by} ${to} 0`) wrong.push(`${x} => ${got}`); }
+  assert.deepEqual(wrong, []);
+  assert.equal(read('Rahul paid 1200 for dinner, no Priya paid'), '1 1200 p d+me+p+r 0'); assert.equal(read('dinner 1200, Rahul paid, no Priya'), '1 1200 p d+me+p+r 0'); assert.equal(parseExpense('lunch 640, Rahul paid, sorry dinner', ctx).desc, 'Dinner'); assert.equal(read("dinner 1200, I didn't pay Rahul paid"), '1 1200 r d+me+p+r 0'); assert.equal(read('dinner 1200 paid by Rahul, not Rahul, Priya paid'), '1 1200 p d+me+p+r 0');
+});
+t('everyday ways to say an expense in Hindi: how many, who sold it, who ate it', () => {
+  const people = [{ id: 'me', name: 'Namit' }, { id: 'r', name: 'Rahul' }, { id: 'p', name: 'Priya' }, { id: 'd', name: 'Deepak' }], ctx = { people, members: ['me', 'r', 'p', 'd'], me: 'me' };
+  const read = (x) => splitExpenses(x, ctx).map((y) => { const d = parseExpense(y, ctx), to = Object.keys(d.split.parts).filter((k) => d.split.parts[k]).sort().join('+'); return `${d.amount / 100} ${Object.keys(d.paid).sort().join('+')} ${to === 'd+me+p+r' ? 'all' : to} ${d.desc}${d.newNames.length ? ' new' : ''}`; }).join(' ; ');
+  for (const [x, want] of [
+    ['ticket 4 logon ke 800', '800 me all Ticket'], ['samose 6 logon ke liye 120', '120 me all Samose'], ['guest house 3 raat ka 4500', '4500 me all Guest house'], ['entry ticket 4 log 50 50 rupaye', '200 me all Entry ticket'],
+    ['taxi wale ne 650 liye', '650 me all Taxi'], ['humne lunch kiya 980 ka paise Rahul ne diye', '980 r all Lunch'], ['sabne mil ke dinner kiya 2600 Rahul ne pay kiya', '2600 r all Dinner'],
+    ['sirf main aur Priya ne momos khaye 160 ke', '160 me me+p Momos'], ['Rahul aur Deepak ne beer pi 600 ki', '600 me d+r Beer'], ['maggi 60 ki Priya ne khayi', '60 me p Maggi'], ['sawari 400 sirf Priya ne ki', '400 me p Sawari'],
+    ['hum teen log the Rahul Priya aur main cab 330', '330 me me+p+r Cab'], ['hum do log gaye the movie main aur Priya 600', '600 me me+p Movie'],
+  ]) assert.equal(read(x), want, x);
+});
+t('"add everyone" shares between the people of the group and nobody else', () => {
+  const people = [{ id: 'me', name: 'Namit' }, { id: 'r', name: 'Rahul' }, { id: 'p', name: 'Priya' }], ctx = { people, members: ['me', 'r', 'p'], me: 'me' };
+  for (const x of ['dinner 900 plus everyone', 'dinner 900 for me and Rahul, add everyone', 'dinner 900 for me and Rahul, everyone also', 'dinner 900, sab bhi', 'dinner 900 paid by Rahul, plus everyone', 'dinner 900 except Priya, add everyone']) { const d = P(x, ctx); assert.deepEqual(d.owed, { me: 30000, r: 30000, p: 30000 }, x); }
+});
+t('"everyone owes me 200" is 200 from each of the others', () => {
+  const people = [{ id: 'me', name: 'Namit' }, { id: 'r', name: 'Rahul' }, { id: 'p', name: 'Priya' }], ctx = { people, members: ['me', 'r', 'p'], me: 'me' }, E = (x) => { const d = P(x, ctx); return [d.amount / 100, d.paid, d.owed]; };
+  const mine = [400, { me: 40000 }, { r: 20000, p: 20000 }], theirs = [400, { r: 20000, p: 20000 }, { me: 40000 }];
+  for (const x of ['everyone owes me 200', 'I lent everyone 200', 'everyone owes me 200 for tickets']) assert.deepEqual(E(x), mine, x);
+  for (const x of ['sabko 200 udhaar diya', 'sab ne mujhse 200 udhaar liya', 'mujhe sabse 200 lene hain', 'sabko mujhe 200 dene hain']) assert.deepEqual(E(x), mine, x);
+  for (const x of ['I owe everyone 200', 'maine sabse 200 udhaar liya', 'mujhe sabko 200 dene hain']) assert.deepEqual(E(x), theirs, x);
+  assert.deepEqual(E('everyone owes Rahul 200'), [400, { r: 40000 }, { me: 20000, p: 20000 }]);
+});
+t('a bill: only the dishes become items, and dishes with odd names are kept', () => {
+  const rows = (r) => r.items.map((i) => `${i.name} ${i.amount / 100}`), bill = (top, foot) => `CAFE MONSOON\n${top}\nPaneer Tikka 300.00\n2 Beers 200.00\nSub Total 500.00\nGrand Total 500.00\n${foot}`;
+  for (const [top, foot] of [['Covers: 4', 'Cash 500.00'], ['Steward: Raju 2', 'Change 200.00'], ['Receipt No: 881', 'Wifi: goa2026'], ['Delivered on 12 Dec 2026', 'You saved 50.00'], ['Bill Dt: 14/12/2026 19:02', 'Google Pay 500.00'], ['Room 204', 'Copy 1'], ['CHK 7712', 'Inclusive of GST 23.80']]) { const r = parseReceipt(bill(top, foot)); assert.deepEqual([rows(r), r.extras, r.total], [['Paneer Tikka 300', 'Beers 200'], [], 50000], `${top}, ${foot}`); }
+  assert.deepEqual(rows(parseReceipt('Tip Top Mocktail 90.00\nTender Coconut 2 80.00\nDate Shake 120.00\nVat 69 60ml 400.00\n7 Up 1 40.00 40.00\nGobi 65 2 150.00 300.00\nTotal Veg Platter 500.00\nTotal 1530.00')), ['Tip Top Mocktail 90', 'Tender Coconut 80', 'Date Shake 120', 'Vat 69 60ml 400', '7 Up 40', 'Gobi 65 300', 'Total Veg Platter 500']);
+});
+t('a bill with a discount: the total after it counts, and everything adds up', () => {
+  for (const foot of ['Total Amount 500.00\nDisc -50.0\nCGST 2.5% 11.25\nSGST 2.5% 11.25\nNet Amount Rs 472.50\nCard XXXX 4321 472.50', 'Total 500\nLess: Discount @10% 50\nGST 5% 22.50\nTotal 472.50', 'SUBTOTAL 500.00\nDISCOUNT 50.00-\nTAX 5% 22.50\nTo Pay 472.50', 'Gross Amt 500.00\nDiscount 50.00\nGST 22.50\nPayable Amount 472.50']) { const r = parseReceipt(`CAFE MONSOON\nPaneer Tikka 300.00\nBeer 200.00\n${foot}`); assert.deepEqual([r.items.length, r.total, r.itemSum, r.extraSum, r.diff], [2, 47250, 50000, -2750, 0], foot); }
+  const free = parseReceipt('IPA Pint 3 1050.00\nNachos 380.00\nIPA Pint (BOGO) -350.00\nSubtotal 1080.00\nGST 54.00\nTotal 1134.00'); assert.deepEqual([free.itemSum, free.extraSum, free.diff], [143000, -29600, 0]);
+  const stay = parseReceipt('Room Charges (2 nights) 7,000.00\nBreakfast 2,300.00\nTotal 9,300.00\nGST 12% 1,116.00\nAdvance Paid 3,000.00\nNet Payable 7,416.00'); assert.deepEqual([stay.items.length, stay.total, stay.extraSum, stay.diff], [2, 1041600, 111600, 0]);
+  assert.equal(parseReceipt('Beer -50.00').total, null);
+  const scan = parseReceipt('Veg Thali 45O.00\nSub Tota1 45O.00\nC6ST 2.5% 11.25\nS6ST 2.5% 11.25\nGrand Tota1 472.50'); assert.deepEqual([scan.items.length, scan.total, scan.diff], [1, 47250, 0]);
+});
+t('loans of several people at once, and shares said in words', () => {
+  const people = [{ id: 'me', name: 'Namit' }, { id: 'r', name: 'Rahul' }, { id: 'p', name: 'Priya' }, { id: 'd', name: 'Deepak' }], ctx = { people, members: ['me', 'r', 'p', 'd'], me: 'me' };
+  const E = (x) => { const d = P(x, ctx); return [d.paid, d.owed].map((o) => Object.entries(o).filter(([, v]) => v).map(([k, v]) => k + v / 100).sort().join(' ')).join(' > '); };
+  for (const [want, ...said] of [
+    ['me750 > d250 p250 r250', 'everyone has to give me 250', 'collect 250 from each person', 'I need 250 from everyone', 'sab mujhe 250 denge', 'everybody must pay me 250 for the pool'],
+    ['me400 > p200 r200', 'Rahul and Priya owe me 400', 'Rahul and Priya owe me 200 each', 'I lent Rahul and Priya 400', 'I gave Rahul and Priya 400 for shopping', 'I lent Rahul 200 and Priya 200'],
+    ['p200 r200 > me400', 'I owe Rahul and Priya 200 each', 'Rahul and Priya lent me 200 each', 'I borrowed 200 from Rahul and 200 from Priya'],
+    ['me500 > p500', 'Priya will pay me 500 for the hotel', 'Priya owes me 500'], ['p300 > me300', 'mujhe Priya ko 300 wapas karne hain'],
+    ['me600 > d150 me150 p150 r150', 'har ek ke 150 chai ke', 'everyone pays 150 for snacks', 'sabko 600 diye', 'I will pay 600 for dinner', 'I need 600 for petrol'], ['r600 > d150 me150 p150 r150', 'Rahul will pay 600 for dinner'],
+    ['me900 > me300 p300 r300', "birthday dinner 900 Deepak won't pay", "Deepak birthday dinner 900 he won't pay", 'only boys had beer me Rahul Priya 900', 'we three went to spa 900 me Rahul Priya'],
+  ]) for (const x of said) assert.equal(E(x), want, x);
+});
+t('one friend pays less, more or nothing, and a part of the bill only some shared', () => {
+  const people = [{ id: 'me', name: 'Namit' }, { id: 'r', name: 'Rahul' }, { id: 'p', name: 'Priya' }, { id: 'd', name: 'Deepak' }], ctx = { people, members: ['me', 'r', 'p', 'd'], me: 'me' };
+  const E = (x) => { const parts = splitExpenses(x, ctx); assert.equal(parts.length, 1, x); const d = P(parts[0], ctx); return [d.paid, d.owed].map((o) => Object.entries(o).filter(([, v]) => v).map(([k, v]) => k + v / 100).sort().join(' ')).join(' > '); };
+  for (const [want, ...said] of [
+    ['me900 > d300 me300 r300', "taxi 900 don't charge Priya", "taxi 900 Priya doesn't owe anything", 'taxi 900 skip Priya', 'taxi 900 Priya pays nothing'],
+    ['me1000 > d300 me300 p300 r100', 'dinner 1000 only 100 for Rahul', 'dinner 1000 Rahul will give only 100 rest split equally', "dinner 1000 Rahul's share is 100 rest equal"],
+    ['me1200 > d300 me300 p100 r500', 'dinner 1200 Rahul pays only 500 Priya pays only 100'],
+    ['me800 > d150 me150 p150 r350', 'lunch 800 Rahul had extra 200', 'lunch 800 200 extra for Rahul', 'lunch 800 Rahul ate 200 more'],
+    ['me1200 > d200 me400 p200 r400', 'dinner 1200 including 400 drinks for me and Rahul', 'dinner 1200 drinks 400 of that only for me and Rahul'],
+    ['d200 me200 p200 r200 > d200 me200 p200 r200', 'sab ne 200 200 diye taxi ke', 'sabne 200 200 diye'],
+    ['me1600 > d400 me400 p400 r400', 'dinner 1600 including 200 tip', 'dinner 1600 including tax for everyone'],
+    ['me800 > p800', 'haircut for Priya 800'],
+  ]) for (const x of said) assert.equal(E(x), want, x);
+});
+t('a list of three names, a friend outside the group, and the same in Hindi', () => {
+  const people = [{ id: 'me', name: 'Namit' }, { id: 'r', name: 'Rahul' }, { id: 'p', name: 'Priya' }, { id: 'd', name: 'Deepak' }, { id: 'k', name: 'Karan' }, { id: 'z', name: 'Zoya' }], ctx = { people, members: ['me', 'r', 'p', 'd', 'k'], me: 'me' };
+  const E = (x) => { const parts = splitExpenses(x, ctx); assert.equal(parts.length, 1, x); const d = P(parts[0], ctx); return [d.paid, d.owed].map((o) => Object.entries(o).filter(([, v]) => v).map(([k, v]) => k + v / 100).sort().join(' ')).join(' > '); };
+  for (const [want, ...said] of [
+    ['me600 > k300 me300', 'taxi 600 skip Rahul, Priya and Deepak', "taxi 600 don't charge Rahul Priya and Deepak"],
+    ['me600 > d200 p200 r200', 'Rahul Priya and Deepak owe me 600', 'Rahul, Priya and Deepak owe me 200 each', 'I lent Rahul, Priya and Deepak 600'],
+    ['d200 p200 r200 > me600', 'I owe Rahul Priya and Deepak 200 each'],
+    ['d300 p300 r300 > d180 k180 me180 p180 r180', 'dinner 900 paid by Rahul, Priya and Deepak'],
+    ['me400 > p200 r200', 'maine Rahul aur Priya ko 400 udhaar diye', 'Rahul aur Priya ko mujhe 400 dene hain', 'राहुल और प्रिया को मुझे 400 देने हैं', 'मैंने राहुल और प्रिया को 400 उधार दिए'],
+    ['p200 r200 > me400', 'mujhe Rahul aur Priya ko 200 200 dene hain'], ['p250 > me250', 'मुझे प्रिया को 250 वापस करने हैं'],
+    ['me1200 > d150 k150 me150 p150 r150 z450', 'lunch 1200 Zoya had extra 300', 'lunch 1200 including 300 drinks for Zoya'],
+  ]) for (const x of said) assert.equal(E(x), want, x);
+});
+t('a long sentence with many numbers is read at once', () => {
+  const people = [{ id: 'me', name: 'Namit' }, { id: 'r', name: 'Rahul' }, { id: 'p', name: 'Priya' }], ctx = { people, members: ['me', 'r', 'p'], me: 'me' };
+  const row = (n) => Array.from({ length: n }, (_, i) => i + 1).join(' ');
+  for (const f of [row, (n) => '1 '.repeat(n) + 'log 50 50', (n) => 'Rahul 300 Priya 200 '.repeat(n / 2) + 'dinner 900', (n) => 'dinner 900, ' + 'not Rahul, '.repeat(n) + 'Priya paid']) {
+    // The time may grow with the length, never double with each number: that would be over 100 times here.
+    const time = (n) => { const t0 = performance.now(); splitExpenses(f(n), ctx).forEach((x) => parseExpense(x, ctx)); return performance.now() - t0; };
+    time(8); const short = Math.max(2, time(9)); assert.ok(time(18) < short * 60, f(3));
+  }
+});
+t('everyday ways to say an expense: how many, who got it, who sat out', () => {
+  const people = [{ id: 'me', name: 'Namit' }, { id: 'r', name: 'Rahul' }, { id: 'p', name: 'Priya' }], ctx = { people, members: ['me', 'r', 'p'], me: 'me' };
+  const read = (x) => splitExpenses(x, ctx).map((y) => { const d = parseExpense(y, ctx); return `${d.amount / 100} ${Object.keys(d.paid).sort().join('+')} ${Object.keys(d.split.parts).filter((k) => d.split.parts[k]).sort().join('+')} ${d.desc}${d.newNames.length ? ' new' : ''}`; }).join(' ; ');
+  for (const [x, want] of [
+    ['samosa 4 for 80 paid by Rahul', '80 r me+p+r Samosa'], ['dinner 900 for 3', '900 me me+p+r Dinner'], ['toll was 85 rupees I had change', '85 me me+p+r Toll'],
+    ['ice cream for everyone 320 my treat', '320 me me Ice cream'], ['we gave 200 tip to the waiter', '200 me me+p+r Tip waiter'], ["Rahul's medicine 240 I bought", '240 me r Medicine'],
+    ['parasailing 1800 sirf Rahul aur Priya ne kiya', '1800 me p+r Parasailing'], ["fuel 1000 from Rahul's pocket", '1000 r me+p+r Fuel'], ['jet ski 1500 Rahul sat out', '1500 me me+p Jet ski'],
+    ['lassi 4 glasses for 200', '200 me me+p+r Lassi'], ['night bus 1900 Priya did the booking', '1900 p me+p+r Night bus'], ['lunch 650 Priya ki jeb se', '650 p me+p+r Lunch'], ['dolphin trip 2400 Rahul was sick', '2400 me me+p Dolphin trip'],
+    ['900 for movie tickets and 340 for medicine', '900 me me+p+r Movie tickets ; 340 me me+p+r Medicine'], ['Rahul paid 900 for train tickets, 340 for cab', '900 r me+p+r Train tickets ; 340 r me+p+r Cab'],
+    ['Priya paid 2400 for dinner and 300 for dessert', '2400 p me+p+r Dinner ; 300 p me+p+r Dessert'],
+  ]) assert.equal(read(x), want, x);
+});
 t('receipt reconcile, merchant, date', () => {
   const r = parseReceipt('CAFE MONSOON\nBill No 12  06/11/2026\nPizza 420.00\nFries 180.00\nCGST 15.00\nGrand Total 700.00');
   assert.equal(r.merchant, 'CAFE MONSOON');
@@ -440,7 +674,36 @@ t('clean: blocks prototype keys and unknown categories', () => {
   assert.equal({}.polluted, undefined);
 });
 
-import { nextDate, dueRepeats } from '../js/repeat.js';
+import { nextDate, dueRepeats, nextRepeat } from '../js/repeat.js';
+t('backup: a number and the "same person" mark survive a newer name from a group', async () => {
+  const { mergeState, absorb } = await import('../js/backup.js');
+  const st = (b) => ({ v: 1, me: 'me', people: { b: { id: 'b', name: 'Deepak', phone: '', updatedAt: 1, ...b } }, groups: {}, expenses: {}, comments: {}, history: {}, settings: {} }), C = structuredClone;
+  const both = (x, y) => { const l = [mergeState(C(st(x)), C(st(y))), mergeState(C(st(y)), C(st(x))), absorb(C(st(x)), st({}), C(st(y))), absorb(C(st(y)), st({}), C(st(x)))].map((s) => { const p = s.people.b; return [p.name, p.phone, p.same || '', (p.notSame || []).join()]; }); for (const r of l) assert.deepEqual(r, l[0]); return l[0]; };
+  const renamed = { name: 'Deepak K', updatedAt: 9 };
+  assert.deepEqual(both({ phone: '98', same: 'a', ownAt: 5 }, renamed), ['Deepak K', '98', 'a', '']);
+  assert.deepEqual(both({ phone: '98', updatedAt: 5 }, renamed), ['Deepak K', '98', '', '']); // saved before numbers had their own time
+  assert.deepEqual(both({ phone: '', notSame: ['a'], ownAt: 12 }, { ...renamed, phone: '98', same: 'a', ownAt: 7 }), ['Deepak K', '', '', 'a']); // taken off later
+  assert.deepEqual(both({ phone: '11', ownAt: 3 }, { phone: '22', ownAt: 4 }), ['Deepak', '22', '', '']);
+});
+t('spreadsheet: text that looks like a formula, and "Total balance" in a name, come back as they were', () => {
+  const members = [{ id: 'a', name: '-Dee' }, { id: 'b', name: 'Bilal' }], ex = (desc) => ({ date: 1735689600000, desc, category: 'food', amount: 10000, paid: { a: 10000 }, owed: { a: 5000, b: 5000 } });
+  const descs = ['@home', '=1+1', "'tis dinner", 'total balance of the old trip'], csv = groupToCSV({ expenses: descs.map(ex), members, cur: 'INR' }), r = splitwiseRows(csv);
+  assert.match(csv, /"'=1\+1"/); assert.deepEqual([r.names, r.rows.map((x) => x.desc)], [['-Dee', 'Bilal'], descs]);
+});
+t('category: pairs of words, fuel for a bike, and an airport drop keeps its name', () => {
+  const c = { people: [{ id: 'me', name: 'Namit' }, { id: 'r', name: 'Rahul' }], members: ['me', 'r'], me: 'me' }, read = (x) => { const d = parseExpense(x, c); return [d.desc, d.category, d.amount / 100, Object.keys(d.split.parts).sort().join()]; };
+  for (const [x, cat] of [['gas cylinder 900', 'home'], ['water sports 900', 'fun'], ['water bottles 900', 'food'], ['bike petrol 900', 'fuel'], ['escape room 900', 'fun'], ['hotel room 900', 'travel']]) assert.equal(read(x)[1], cat, x);
+  assert.deepEqual(read('airport drop 500'), ['Airport drop', 'travel', 500, 'me,r']); assert.deepEqual(read('dinner 500 drop Rahul'), ['Dinner', 'food', 500, 'me']); assert.equal(read('cab drop Rahul 900')[3], 'me');
+});
+t('names typed into one box', () => {
+  const three = ['Rahul', 'Priya', 'Deepak'], two = three.slice(0, 2);
+  for (const x of ['Rahul, Priya, Deepak', 'rahul, priya and deepak', 'Rahul & Priya & Deepak', 'Rahul&Priya, Deepak', 'Rahul,Priya aur Deepak', 'Rahul, Priya, and Deepak.', 'Rahul; Priya; Deepak', 'Rahul / Priya / Deepak', '1. Rahul\n2. Priya\n3. Deepak', '- Rahul\n- Priya\n- Deepak', '1. Rahul 2. Priya 3. Deepak', 'Rahul + Priya + Deepak', 'me, Rahul, Priya, Deepak', 'Namit, Rahul, Priya and Deepak', 'Rahul, Priya, Deepak and myself', 'Rahul, rahul, Priya, Deepak,']) assert.deepEqual(splitNames(x, 'Namit'), three, x);
+  assert.deepEqual(splitNames('Rahul और Priya'), two);
+  assert.deepEqual(splitNames('Rahul Mehta, Anand, Sandy, Priyanka and Andy'), ['Rahul Mehta', 'Anand', 'Sandy', 'Priyanka', 'Andy']);
+  assert.deepEqual(splitNames('amit & neha, Priya', 'Namit', ['Amit & Neha']), ['Amit & Neha', 'Priya']);
+  assert.deepEqual(splitNames('DJ, McCall, प्रिया'), ['DJ', 'McCall', 'प्रिया']);
+  assert.deepEqual(['', ' , ', 'me', 'Namit', 'and'].map((x) => splitNames(x, 'Namit').length), [0, 0, 0, 0, 0]);
+});
 t('repeat: month end clamps and keeps the day', () => {
   const jan31 = new Date(2026, 0, 31, 12).getTime();
   const feb = new Date(nextDate(jan31, 'month'));
@@ -456,6 +719,35 @@ t('repeat: due copies, deterministic ids, no duplicates', () => {
   assert.deepEqual(dueRepeats(ex, new Date(2026, 3, 15).getTime()).map((d) => d.id), ['r1-20260331']);
   ex.r1.repeat.until = new Date(2026, 2, 1).getTime();
   assert.deepEqual(dueRepeats(ex, new Date(2026, 3, 15).getTime()), []);
+});
+t('repeat: a new date, a new rhythm or another time zone never adds the past again', () => {
+  const at = (m, d, h = 12) => new Date(2026, m - 1, d, h).getTime(), now = at(12, 20);
+  const run = (e, add = {}) => { const x = { r: { id: 'r', ...e }, ...add }; for (const d of dueRepeats(x, now)) x[d.id] = { id: d.id, repeatOf: 'r', date: d.date }; return x; };
+  const days = (x, e) => dueRepeats({ ...x, r: { id: 'r', ...e } }, now).map((d) => d.id.slice(2));
+  const rent = { date: at(8, 5), repeat: { every: 'month' } }, x = run(rent);
+  assert.equal(Object.keys(x).length, 5); // itself, Sep, Oct, Nov, Dec
+  for (const d of [1, 4, 6, 15, 19, 25]) assert.deepEqual(days(x, { ...rent, date: at(8, d) }), [], `5th to ${d}th`);
+  assert.deepEqual(days(x, { ...rent, repeat: { every: 'week' } }), ['20261209', '20261216']);
+  const milk = { date: at(11, 2), repeat: { every: 'week' } }, y = run(milk);
+  assert.deepEqual(days(y, { ...milk, repeat: { every: 'month' } }), []);
+  assert.deepEqual(days(y, { ...milk, date: at(11, 3) }), []);
+  // A friend abroad named the copies a day earlier.
+  const early = Object.fromEntries(Object.values(x).filter((c) => c.repeatOf).map((c) => { const id = `r-${+c.id.slice(2) - 1}`; return [id, { ...c, id }]; }));
+  assert.deepEqual(days(early, rent), []);
+  const first = { date: at(11, 1, 2), repeat: { every: 'month' } };
+  assert.deepEqual(days({ 'r-20261130': { id: 'r-20261130', repeatOf: 'r', date: at(12, 1, 2), deleted: true } }, first), []);
+  // Weekly goes on for years, and the date shown is the one that is added.
+  assert.equal(days({}, { date: new Date(2021, 0, 1, 12).getTime(), repeat: { every: 'week' } }).pop(), '20261218');
+  for (const [e, z] of [[rent, x], [{ ...rent, date: at(8, 25) }, x], [milk, y], [{ ...rent, date: at(12, 28) }, {}]]) {
+    const all = { ...z, r: { id: 'r', ...e } }, next = nextRepeat(all.r, all, now);
+    assert.ok(next > now); assert.deepEqual(dueRepeats(all, next - 1), []); assert.equal(dueRepeats(all, next)[0].date, next);
+  }
+});
+t('search: amounts as people write them', () => {
+  const s = { people: { me: { id: 'me', name: 'Namit' } }, groups: { g: { id: 'g', name: 'Goa' } }, expenses: { a: { id: 'a', gid: 'g', desc: 'Dinner', amount: 120000, date: 1, paid: { me: 120000 }, owed: { me: 120000 } }, b: { id: 'b', gid: 'g', desc: 'Hotel', amount: 1250050, date: 1, paid: { me: 1250050 }, owed: { me: 1250050 } } } };
+  for (const q of ['1200', '1,200', '₹1,200', '₹ 1200', 'rs 1200', 'Rs. 1,200', '1200 rs', '1200 rupees', '1.2k', 'dinner, 1,200']) assert.deepEqual(searchAll(s, q).expenses.map((e) => e.id), ['a'], q);
+  for (const q of ['12,500', '12,500.50', 'hotel']) assert.deepEqual(searchAll(s, q).expenses.map((e) => e.id), ['b'], q);
+  assert.equal(highlight('Dinner 1200', plainQuery('dinner, 1,200'), (x) => x), '<mark>Dinner</mark> <mark>1200</mark>');
 });
 t('parser: monthly / weekly / har mahine', () => {
   assert.equal(P('rent 25000 monthly').repeat, 'month');
@@ -551,17 +843,45 @@ t('history: undoing a removal is not flagged as lowering own share', () => {
   assert.deepEqual(describeHist(diffEntry({ ...before, owed: { n: 200000, d: 200000 } }, sneaky), (x) => x, String).flags, ['self_share_down']);
 });
 
-import { budgetStatus } from '../js/money.js';
+import { budgetStatus, spendDays } from '../js/money.js';
+t('money: with several payers, what each one owes adds up to the balance, and paying it all leaves nothing', () => {
+  let x = 7; const r = (k) => (x = (x * 48271) % 2147483647) % k, ids = ['a', 'b', 'c', 'd', 'e'];
+  for (let trip = 0; trip < 300; trip++) {
+    const ex = [];
+    for (let i = 0; i < 12; i++) {
+      const amount = (r(9000) + 1) * (r(2) ? 100 : 7), some = (n) => { const l = ids.filter(() => r(10) < n); return l.length ? l : [ids[r(5)]]; };
+      ex.push({ paid: allocate(amount, Object.fromEntries(some(4).map((k) => [k, 1 + r(3)]))), owed: allocate(amount, Object.fromEntries(some(8).map((k) => [k, 1]))) });
+    }
+    const bal = balances(ex), nets = Object.fromEntries(ids.map((k) => [k, pairwise(ex, k)]));
+    for (const a of ids) { assert.equal(sumVals(nets[a]), bal[a] || 0); for (const b of ids) assert.equal(nets[a][b] || 0, -(nets[b][a] || 0) || 0); }
+    const pays = ids.flatMap((a) => Object.entries(nets[a]).filter(([, v]) => v > 0).map(([k, v]) => ({ kind: 'settle', paid: { [k]: v }, owed: { [a]: v } })));
+    assert.deepEqual(balances([...ex, ...pays]), {}); for (const a of ids) assert.deepEqual(pairwise([...ex, ...pays], a), {});
+  }
+});
+t('insights: the days behind "per day"', () => {
+  const at = (m, d, h = 12) => new Date(2026, m - 1, d, h).getTime(), trip = { start: at(12, 20), end: at(12, 24), toLast: true }, booked = [at(11, 1), at(12, 20), at(12, 23)];
+  assert.deepEqual([at(12, 10), at(12, 20, 1), at(12, 22, 23), at(12, 24), at(12, 31)].map((now) => spendDays(booked, { ...trip, now })), [5, 1, 3, 5, 5]);
+  for (const now of [at(12, 24), at(12, 31)]) assert.equal(spendDays([at(12, 20), at(12, 23)], { toLast: true, now }), 4); // the same a week later
+  assert.equal(spendDays([at(12, 30, 23)], { now: at(12, 31, 1) }), 2);
+  assert.equal(spendDays([at(12, 9)], { from: at(12, 1, 0), now: at(12, 10) }), 10);
+  assert.equal(spendDays([at(12, 20)], { now: at(12, 10) }), 1);
+});
 t('budget pace: per day left and on-track', () => {
   const start = new Date(2026, 10, 1, 9).getTime(), end = new Date(2026, 10, 10, 9).getTime();
   const b = budgetStatus({ budget: 5000000, spent: 2000000, start, end, now: new Date(2026, 10, 4, 20).getTime() });
   assert.equal(b.left, 3000000); assert.equal(b.pct, 40); assert.equal(b.daysLeft, 6);
   assert.equal(b.perDayLeft, 500000); assert.equal(b.perDaySoFar, 500000); assert.equal(b.onTrack, true);
+  const on = (day, hour, o) => budgetStatus({ budget: 1000000, spent: 400000, start: new Date(2026, 11, 20, 12).getTime(), end: new Date(2026, 11, 24, 12).getTime(), now: new Date(2026, 11, day, hour).getTime(), ...o });
+  const see = (x) => [x.daysLeft, x.perDaySoFar, x.onTrack, x.lastDay];
+  assert.deepEqual(see(on(17, 12)), [5, null, null, false]); // only bookings so far
+  for (const h of [1, 9, 13, 23]) assert.deepEqual(see(on(20, h)), [4, 400000, false, false], `first day, ${h} o'clock`);
+  for (const h of [1, 13]) { assert.deepEqual(see(on(24, h)), [0, 80000, true, true]); assert.deepEqual(see(on(25, h)), [0, 80000, true, false]); }
+  assert.deepEqual(see(on(20, 9, { end: new Date(2026, 11, 20, 12).getTime() })), [0, 400000, true, true]);
   const over = budgetStatus({ budget: 100000, spent: 150000 });
   assert.equal(over.over, true); assert.equal(over.pct, 150); assert.equal(over.daysLeft, null);
 });
 
-import { searchAll, highlight } from '../js/search.js';
+import { searchAll, highlight, plainQuery } from '../js/search.js';
 t('search: words AND, people, groups, amounts, categories', () => {
   const state = {
     people: { me: { id: 'me', name: 'Namit' }, d: { id: 'd', name: 'Deepak' } },
@@ -604,13 +924,20 @@ t('merge: bill photo id travels with the expense, junk ids dropped', () => {
   assert.equal(c.expenses.e2.receiptId, undefined);
 });
 
+import { waLink, upiLink } from '../js/share.js';
+t('share: phone numbers as contacts have them, and a UPI note without plus signs', () => {
+  for (const p of ['98765 43210', '098765 43210', '+91 98765 43210', '0091 98765 43210', '9876543210']) assert.match(waLink('hi', p), /wa\.me\/919876543210\?/, p);
+  assert.match(waLink('hi', '+971 50 123 4567'), /wa\.me\/971501234567\?/); assert.match(waLink('hi'), /wa\.me\/\?/);
+  const u = upiLink({ upi: 'rahul@upi', name: 'Rahul Mehta', amount: 123450, note: 'Goa + Diu trip' });
+  assert.ok(!u.includes('+')); const q = new URL(u).searchParams; assert.deepEqual([q.get('pn'), q.get('am'), q.get('tn')], ['Rahul Mehta', '1234.50', 'Goa + Diu trip']);
+});
 import { dueNudges } from '../js/money.js';
 t('nudges: owed 7+ days and not reminded this week', () => {
   const now = new Date(2026, 10, 20).getTime(), d = (n) => now - n * 864e5;
   const ex = [
     { kind: 'expense', date: d(12), paid: { me: 1000 }, owed: { r: 500, me: 500 } },
     { kind: 'expense', date: d(2), paid: { me: 1000 }, owed: { p: 500, me: 500 } },
-    { kind: 'settle', date: d(9), paid: { k: 100 }, owed: { me: 100 } },
+    { kind: 'settle', date: d(9), paid: { k: 300 }, owed: { me: 300 } },
     { kind: 'expense', date: d(10), paid: { me: 600 }, owed: { k: 300, me: 300 } },
     { kind: 'expense', date: d(3), paid: { me: 800 }, owed: { k: 400, me: 400 } },
   ];
@@ -621,6 +948,9 @@ t('nudges: owed 7+ days and not reminded this week', () => {
   assert.equal(by.k.days, 3); // counted from after the settle-up
   assert.equal(by.x, undefined); // I owe x, not a nudge
   assert.equal(dueNudges({ r: 500 }, ex, 'me', {}, now)[0].due, true);
+  // 100 back from 500 leaves the old debt old; paying the first one in full moves on to the next.
+  const lent = [{ date: d(30), paid: { me: 1000 }, owed: { r: 500, me: 500 } }, { date: d(12), paid: { me: 400 }, owed: { r: 200, me: 200 } }], back = (n) => ({ kind: 'settle', date: d(1), paid: { r: n }, owed: { me: n } });
+  assert.deepEqual([100, 499, 500, 600].map((n) => { const [x] = dueNudges({ r: 700 - n }, [...lent, back(n)], 'me', {}, now); return [x.days, x.due]; }), [[30, true], [30, true], [12, true], [12, true]]);
 });
 
 import { admit, guard, applyRoleOps, adminPids, pendingClaims } from '../js/access.js';
@@ -849,6 +1179,13 @@ t('push: a live group removed from this phone tells the server to stop pinging i
   assert.deepEqual(sent.map((b) => b.push), ['https://fcm.googleapis.com/fcm/send/P', '']);
 });
 
+t('sync: a group\'s currency, with older app versions that send none for the usual symbol', () => {
+  const lg = (o) => { Store.state.groups.cg = { id: 'cg', name: 'Trip', members: [], live: { key: 'k'.repeat(24), map: {} }, ...o }; }, from = (cur, at) => { SyncM.apply('cg', { name: 'Trip', members: [], people: {}, expenses: {}, meta: { cur, removed: [], at } }); return Store.state.groups.cg.cur; };
+  lg({ cur: '₹', metaAt: 5 }); assert.equal(from('$', 9), '$'); assert.equal(from(null, 12), null); // an older phone went back to its usual one
+  lg({ cur: '₹', curHere: 1 }); assert.equal(from(null, 9), '₹'); assert.equal(from('$', 12), '$'); // kept when this phone changed its own symbol
+  delete Store.state.groups.cg;
+});
+
 import { verifyGoogleToken, makeSession, readSession } from '../js/auth.js';
 import { mergeState, backupPayload, absorb } from '../js/backup.js';
 {
@@ -955,8 +1292,79 @@ t('two admins: both removals survive and reach both phones', () => {
   assert.deepEqual([...st.groups.two.removed].sort(), ['p', 'q']);
 });
 
+t('two phones with the same stamp: a removal, the budget and the name end the same on both, and nothing is redrawn twice', () => {
+  const g = (more, meta) => cleanGroup({ name: 'Trip', nameAt: 1, members: ['a', 'b', 'p'], people: {}, expenses: {}, ...more, meta });
+  const out = g({}, { removed: ['p'], gone: { p: 50 }, at: 50 }), back = g({}, { removed: [], gone: { p: -50 }, at: 50 });
+  for (const m of [mergeGroup(out, back), mergeGroup(back, out)]) assert.deepEqual([m.meta.removed, m.meta.gone.p], [['p'], 50]);
+  const phone = (budget, name) => {
+    const st = Store.state; st.me = 'a'; st.people = Object.fromEntries(['a', 'b', 'p'].map((id) => [id, { id, name: id, updatedAt: 1 }]));
+    st.groups.tie = { id: 'tie', name, nameAt: 50, members: ['a', 'b', 'p'], createdAt: 1, budget, metaAt: 50, live: { key: 'k', map: {}, admin: true } };
+    return cleanGroup(SyncM.payload('tie'));
+  };
+  const server = mergeGroup(phone(700, 'Goa'), phone(900, 'Diu')), seen = [];
+  for (const [b, n] of [[700, 'Goa'], [900, 'Diu']]) { phone(b, n); SyncM.apply('tie', structuredClone(server)); seen.push(`${Store.state.groups.tie.budget} ${Store.state.groups.tie.name}`); assert.equal(SyncM.apply('tie', structuredClone(server)), 0); }
+  assert.equal(seen[0], seen[1]);
+});
+
+{
+  const B = await import('../js/backup.js'), copy = (x) => JSON.parse(JSON.stringify(x)), exp = (amount) => ({ id: 'e', gid: 'g', desc: 'Dinner', amount, paid: { me: amount }, owed: { me: amount }, split: { mode: 'equal', parts: { me: 1 } }, createdAt: 1, updatedAt: 50 });
+  const phone = (amount, name, budget, p) => ({ me: 'me', settings: {}, people: { me: { id: 'me', name: 'Me', updatedAt: 1 }, p: { id: 'p', name: p, updatedAt: 50 } }, expenses: { e: exp(amount) }, groups: { g: { id: 'g', name, nameAt: 50, budget, metaAt: 50, members: ['me', 'p'], createdAt: 1 } }, comments: {}, history: {} });
+  t('account: two phones changed the same things with the same stamp, and both end with the same', () => {
+    for (const [a, b] of [[phone(900, 'Goa', 7, 'Asha'), phone(400, 'Diu', 9, 'Ravi')], [phone(400, 'Goa', 9, 'Ravi'), phone(900, 'Diu', 7, 'Asha')]]) {
+      const x = B.mergeState(copy(a), copy(b)), y = B.mergeState(copy(b), copy(a));
+      assert.deepEqual(x.expenses, y.expenses); assert.deepEqual(x.groups, y.groups); assert.deepEqual(x.people, y.people);
+    }
+  });
+  t('windows: a rename, a budget and a removal made in two windows at once are all kept', () => {
+    const base = phone(900, 'Goa', 7, 'Asha'), one = copy(base), two = copy(base);
+    Object.assign(one.groups.g, { name: 'Diu', nameAt: 60, budget: 9, metaAt: 61 }); Object.assign(two.groups.g, { removed: ['p'], gone: { p: 70 }, metaAt: 70, updatedAt: 70 });
+    for (const [m, o] of [[one, two], [two, one]]) { const g = B.absorb(copy(m), copy(base), copy(o)).groups.g; assert.deepEqual([g.name, g.budget, g.removed, g.metaAt], ['Diu', 9, ['p'], 70]); }
+  });
+}
+
+t('removing somebody later, without having seen it, does not undo a budget', async () => {
+  const { mergeState } = await import('../js/backup.js'), meta = (m) => cleanGroup({ name: 'T', nameAt: 1, members: ['a', 'p'], people: {}, expenses: {}, meta: { removed: [], ...m } });
+  const budget = meta({ budget: 900, at: 60, setAt: 60 }), gone = meta({ removed: ['p'], gone: { p: 70 }, at: 70, setAt: 5 });
+  for (const m of [mergeGroup(budget, gone), mergeGroup(gone, budget)]) assert.deepEqual([m.meta.budget, m.meta.removed, m.meta.at, m.meta.setAt], [900, ['p'], 70, 60]);
+  // A phone with an older app sends the same settings back, with the newest time and no `setAt`: nobody changed them.
+  const both = mergeGroup(budget, gone), { setAt, ...echo } = both.meta; assert.equal(mergeGroup(both, meta(echo)).meta.setAt, 60);
+  assert.equal(mergeGroup(both, meta({ ...echo, budget: 400, at: 80 })).meta.budget, 400);
+  const st = Store.state; st.me = 'a'; st.people = Object.fromEntries(['a', 'p'].map((id) => [id, { id, name: id, updatedAt: 1 }]));
+  st.groups.set = { id: 'set', name: 'T', members: ['a', 'p'], createdAt: 1, budget: 300, metaAt: 5, live: { key: 'k', map: {}, admin: true } };
+  const before = structuredClone(st.groups.set); Store.removeMember('set', 'p'); assert.equal(st.groups.set.setAt, 5);
+  SyncM.apply('set', budget); assert.deepEqual([st.groups.set.budget, st.groups.set.removed], [900, ['p']]);
+  // The same between two phones of one account.
+  const acct = (g) => ({ me: 'a', settings: {}, people: {}, expenses: {}, comments: {}, history: {}, groups: { set: g } }), A = { ...before, budget: 900, metaAt: 60, setAt: 60 }, B = { ...before, removed: ['p'], gone: { p: 70 }, metaAt: 70, setAt: 5 };
+  for (const [x, y] of [[A, B], [B, A]]) { const g = mergeState(acct(x), acct(y)).groups.set; assert.deepEqual([g.budget, g.removed], [900, ['p']]); }
+});
+
 // ---------- flights and stays ----------
 const { readTravel, comingUp, nightsOf, allDates } = await import('../js/travel.js');
+t('a rupee sign in a picture is told from a digit by its shape', () => {
+  const draw = (rows) => { const H = rows.length * 4, W = rows[0].length * 3, px = new Uint8ClampedArray(W * H * 4); for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) px[(y * W + x) * 4] = rows[y >> 2][x / 3 | 0] === '#' ? 40 : 235; return [px, W, H, 235]; };
+  assert.equal(isRupee(...draw(['#######', '    ## ', '#######', '    ## ', '#####  ', ' ##    ', '  ##   ', '   ##  '])), true);
+  for (const digit of [['#######', '     # ', '    #  ', '   #   ', '  #    ', '  #    ', '  #    ', '  #    '], [' ##### ', '#     #', '      #', '  #### ', '      #', '      #', '#     #', ' ##### '], [' ##### ', '#     #', '      #', '     # ', '   ##  ', '  #    ', ' #     ', '#######']]) assert.equal(isRupee(...draw(digit)), false);
+});
+t('a PDF word cut by its font is one word, and a picture\'s "Al 865" is Air India', () => {
+  const at = (str, x, width) => ({ str, width, transform: [1, 0, 0, 1, x, 700] });
+  assert.equal(pdfLines([at('Con', 10, 18), at('fi', 28.1, 6), at('rmation', 34.2, 40), at('code', 78, 20)]), 'Confirmation code');
+  assert.equal(readTravel('PNR: 6XKQ2M\nAl 865 DEL - BOM 22 JAN 2027\nDep 10:15 Arr 12:30', new Date(2027, 0, 1).getTime()).trip.legs[0].no, 'AI 865');
+  assert.deepEqual(parseReceipt('2 Kings Beer 400\n1 Veg Rice 220\n2 Soda 160\nAVAL 780').total, 78000);
+});
+t('a ticket shows when it leaves, not when the bag drop closes, boarding starts or the plane lands', () => {
+  const now = new Date(2027, 0, 1, 10).getTime(), dep = (text) => readTravel(text, now).trip.legs.map((l) => { const d = new Date(l.dep); return `${l.from} ${d.getDate()}/${d.getMonth() + 1} ${d.getHours()}:${String(d.getMinutes()).padStart(2, '0')}`; });
+  const row = (day, a, b, no, times) => `${day}\nFrom (Terminal) To (Terminal) Flight No. Check-in/Bag drop closes Departs Arrives\n${a} ${b} ${no} (A320) ${times}\n`;
+  assert.deepEqual(dep('IndiGo\nPNR: WXYZ9K\n' + row('Fri, 22 Jan 27', 'Hyderabad', 'Goa', '6E 712', '09:10 hrs 10:10 hrs 11:30 hrs') + row('Mon, 25 Jan 27', 'Goa', 'Hyderabad', '6E 845', '18:40 hrs 19:40 hrs 21:00 hrs')), ['HYD 22/1 10:10', 'GOI 25/1 19:40']);
+  assert.deepEqual(dep('BOARDING PASS\nBLR to GOI\nQP1391 16 JAN 2027\nGATE 12 BOARDING 13:35\nDEPARTURE 14:20\nPNR ABC1DE'), ['BLR 16/1 14:20']);
+  assert.deepEqual(dep('PNR: PLM4TX\nLKO 08:10 Mon, 18 Jan 2027\nBOM 10:25\nIndiGo 6E 5213\nBOM 12:30 Mon, 18 Jan 2027\nGOI 13:45\nIndiGo 6E 344'), ['LKO 18/1 8:10', 'BOM 18/1 12:30']);
+  { const l = readTravel('IntrCity\nPune - Goa\nBoarding: Wakad Bridge, 21:45, Fri 22 Jan 2027\nDropping: Mapusa 07:30\nBus ticket for 2', now).trip.legs[0]; assert.equal(new Date(l.dep).getHours(), 21); }
+  assert.deepEqual(dep('PNR: 6XKQ2M\nAI 865 DEL - BOM 22 JAN 2027\nDep 10:15 Arr 12:30\nAI 628 BOM - DEL 25 JAN 2027\nDep 20:00 Arr 22:10'), ['DEL 22/1 10:15', 'BOM 25/1 20:00']);
+});
+t('a stay booking with its dates above the words check-in is read', () => {
+  const now = new Date(2027, 0, 1, 10).getTime(), r = readTravel('OYO\nBooking ID: ABCD1234\nOYO Flagship 812 Calangute\nFri, 15 Jan - Sun, 17 Jan\n2 Nights, 1 Room\nCheck-in 12 PM Check-out 11 AM\nAmount to be paid at hotel ₹3,298', now);
+  assert.deepEqual([r.desc, new Date(r.trip.in).getDate(), new Date(r.trip.out).getDate(), r.total], ['OYO Flagship 812 Calangute', 15, 17, 329800]);
+  assert.equal(readTravel('Casa Anjuna\nCheck-in 15 January\nCheck-out 18 January\nPrice 1 room ₹ 12,600\nPrice (for 2 guests) ₹ 14,112', now).total, 1411200);
+});
 {
   const now = new Date('2026-12-31T10:00').getTime(), D = (t) => { const d = new Date(t); return `${d.getDate()}/${d.getMonth() + 1}/${d.getFullYear()}`; };
   t('ticket: one way, city names, PNR in a table, price without a label column', () => {
@@ -1163,6 +1571,252 @@ const { readTravel, comingUp, nightsOf, allDates } = await import('../js/travel.
   const people = [['me', 'Namit'], ['dee', 'Deepak'], ['pri', 'Priya'], ['rah', 'Rahul']].map(([id, name]) => ({ id, name })), all = people.map((p) => p.id);
   const set = (x) => (x === 'all' ? all : x.split('+')).slice().sort().join('+');
   const rows = readFileSync(new URL('./bill-sentences.txt', import.meta.url), 'utf8').split('\n').filter((l) => l && l[0] !== '#').map((l) => l.split('|'));
+  t('an amount with commas is read whole, wherever it stands', () => {
+    const wrong = [];
+    for (const [n, want] of [['1,800', 1800], ['12,000', 12000], ['12,500', 12500], ['1,24,500', 124500], ['1,250.50', 1250.5], ['10,00,000', 1000000]]) for (const s of [`dinner ${n}`, `dinner ₹${n}`, `dinner Rs. ${n}`, `${n} dinner`, `dinner ${n} rupees`, `dinner ${n}.`, `dinner ${n}, paid by Rahul`, `dinner ${n} with Priya`, `dinner 900, actually ${n}`, `dinner 900, no ${n}`]) {
+      const got = parseExpense(s, { people, members: all, me: 'me' }).amount / 100; if (got !== want) wrong.push(`${s}: ${got}`);
+    }
+    assert.deepEqual(wrong, []);
+  });
+  // The replays below write each sentence in many ways. A run tries three of them per sentence, in turn, so all
+  // ways are covered; FULL=1 tries every way on every sentence. Do that after changing js/parse.js.
+  const some = (ways, i) => (process.env.FULL ? ways : [0, 1, 2].map((k) => ways[(i + k * Math.ceil(ways.length / 3)) % ways.length]).filter((w, k, a) => a.indexOf(w) === k));
+  // Each sentence of the four lists again, with its amounts written the other ways phones and people write them.
+  t('an amount reads the same however it is written: commas, ₹, Rs., .00, /-, rupees, k, "5 hundred"', () => {
+    const read = (f) => readFileSync(new URL('./' + f, import.meta.url), 'utf8').split('\n').filter((l) => l && l[0] !== '#').map((l) => l.split('|')[0].trim());
+    const list = [...new Set(['sentences.txt', 'several-sentences.txt', 'paybacks.txt', 'names.txt'].flatMap(read))], c = { people, members: all, me: 'me' }, local = (n) => n.toLocaleString('en-IN');
+    const num = /(^|[^\d.,:/-])(\d{3,7})(?![\d.,:/%-]|\p{L}|\s*(?:hundred|thousand|k(?!\p{L})|lakh|lac|crore|sau|hazaa?r))/gu, sorted = (o) => JSON.stringify(Object.entries(o || {}).sort());
+    const forms = [local, (n) => '₹' + n, (n) => 'Rs. ' + local(n), (n) => n + '.00', (n) => local(n) + '/-', (n) => n + ' rupees', (n) => n >= 1000 && n < 1e5 && (n % 1000 === 0 || n % 1000 > 99) && `${Math.floor(n / 1000)} thousand${n % 1000 ? ' ' + (n % 1000) : ''}`, (n) => n >= 1000 && n % 100 === 0 && n < 1e5 && n / 1000 + 'k', (n) => n < 1000 && n % 100 === 0 && n / 100 + ' hundred'];
+    const out = (s) => splitExpenses(s, c).map((x) => { const d = parseExpense(x, c); return [d.kind, d.amount, sorted(d.paid), sorted(d.split.parts)].join(); }).join(' ; '), wrong = [];
+    for (const [i, s] of list.entries()) { const want = out(s); for (const f of some(forms, i)) { const other = s.replace(num, (m, before, n) => before + (f(+n) || n)); if (other !== s && out(other) !== want) wrong.push(other); } }
+    assert.deepEqual(wrong, []);
+  });
+  t('a friend is the same friend as "rahul", "Rahul ji", "Rahul bhai" or "Rahul Mehta", also when saved that way', () => {
+    const list = [...new Set(['sentences.txt', 'several-sentences.txt', 'paybacks.txt', 'names.txt'].flatMap((f) => readFileSync(new URL('./' + f, import.meta.url), 'utf8').split('\n').filter((l) => l && l[0] !== '#').map((l) => l.split('|')[0].trim())))].filter((s) => /Deepak|Priya|Rahul/.test(s));
+    const after = (words) => (n) => `${n} ${words[n]}`, bhai = after({ Deepak: 'bhai', Priya: 'didi', Rahul: 'bhai' }), full = after({ Deepak: 'Verma', Priya: 'Nair', Rahul: 'Mehta' }), as = (x) => x, sorted = (o) => JSON.stringify(Object.entries(o || {}).sort());
+    const group = (f) => ({ people: people.map((p) => ({ ...p, name: p.id === 'me' ? p.name : f(p.name) })), members: all, me: 'me' }), wrong = [];
+    const out = (s, c) => splitExpenses(s, c).map((x) => { const d = parseExpense(x, c); return [d.kind, d.amount, sorted(d.paid), sorted(d.split.parts), d.newNames.length].join(); }).join(' ; ');
+    const plain = group(as), ways = [[(n) => n.toLowerCase(), as], [(n) => n + ' ji', as], [bhai, as], [as, bhai], [full, full], [as, full]].map(([said, saved]) => [said, group(saved)]);
+    for (const [i, s] of list.entries()) { const want = out(s, plain); for (const [said, c] of some(ways, i)) { const other = s.replace(/\b(Deepak|Priya|Rahul)\b(?!['’]|\s+(?:ji|bhai|bhaiya|didi|Mehta|Jain)\b)/g, said); if (out(other, c) !== want) wrong.push(other); } }
+    assert.deepEqual(wrong, []);
+    const two = group(as); two.people[3].name = 'Rahul Mehta'; two.people.push({ id: 'jai', name: 'Rahul Jain' }); two.members = [...all, 'jai'];
+    assert.deepEqual(Object.keys(parseExpense('dinner 1500 without Rahul Jain', two).split.parts).sort(), ['dee', 'me', 'pri', 'rah']);
+  });
+  t('talk around an expense changes nothing: "okay so ...", "add an expense of ...", "... likh do", "... thanks"', () => {
+    const c = { people, members: all, me: 'me' }, sorted = (o) => JSON.stringify(Object.entries(o || {}).sort()), wrong = [];
+    const list = [...new Set(['sentences.txt', 'several-sentences.txt', 'paybacks.txt', 'names.txt'].flatMap((f) => readFileSync(new URL('./' + f, import.meta.url), 'utf8').split('\n').filter((l) => l && l[0] !== '#').map((l) => l.split('|')[0].trim())))];
+    const out = (s) => splitExpenses(s, c).map((x) => { const d = parseExpense(x, c); return [d.kind, d.amount, sorted(d.paid), sorted(d.split.parts), d.newNames.length, d.desc.toLowerCase(), d.category].join(); }).join(' ; ');
+    const talk = [...['okay so ', 'um ', 'hey ', 'please note ', 'likho ', 'acha ', 'arre yaar ', 'suno bhai ', 'add an expense of ', 'ek kharcha likho '].map((w) => (s) => w + s), ...[' please', ' okay', ' thank you', ' theek hai', ' likh do', " that's it"].map((w) => (s) => s + w)];
+    for (const [i, s] of list.entries()) { const want = out(s); for (const f of some(talk, i)) if (out(f(s)) !== want) wrong.push(f(s)); }
+    assert.deepEqual(wrong, []);
+    const who = (s) => { const d = parseExpense(s, c); return [d.amount / 100, d.desc, Object.keys(d.paid).join(), d.newNames.map((n) => n.name).join()].join(' | '); };
+    assert.deepEqual(['add dinner 500', 'add Amit to dinner 500', 'cab 300 paid by bhai', 'add 3 plates momo 80 each'].map(who), ['500 | Dinner | me | ', '500 | Dinner | me | Amit', '300 | Cab | new:bhai | Bhai', '240 | Plates momo | me | ']);
+  });
+  t('a full stop the phone adds changes nothing: at the end, or at a pause before the amount', () => {
+    const c = { people, members: all, me: 'me' }, sorted = (o) => JSON.stringify(Object.entries(o || {}).sort()), wrong = [];
+    const list = [...new Set(['sentences.txt', 'several-sentences.txt', 'paybacks.txt', 'names.txt'].flatMap((f) => readFileSync(new URL('./' + f, import.meta.url), 'utf8').split('\n').filter((l) => l && l[0] !== '#').map((l) => l.split('|')[0].trim())))];
+    const out = (s) => splitExpenses(s, c).map((x) => { const d = parseExpense(x, c); return [d.kind, d.amount, sorted(d.paid), sorted(d.split.parts), d.newNames.length].join(); }).join(' ; ');
+    for (const s of list) if (out(s + '.') !== out(s)) wrong.push(s + '.');
+    for (const [cut, plain] of [['Scooty rent 800 paid. By Rahul', 'Scooty rent 800 paid by Rahul'], ['Deepak. Booked the cab for 1500', 'Deepak booked the cab for 1500'], ['mere bina dinner 900 rahul. Ne diya', 'mere bina dinner 900 rahul ne diya'], ['Rahul. Ko chhodke dinner 1800', 'Rahul ko chhodke dinner 1800'], ['twenty. Five hundred for the boat paid by Rahul', 'twenty five hundred for the boat paid by Rahul']]) if (out(cut) !== out(plain)) wrong.push(cut);
+    assert.deepEqual(wrong, []);
+    // A stop between two whole expenses still parts them.
+    assert.deepEqual(['Dinner 1200. Cab 300 paid by Rahul.', 'Petrol 900. And toll 85.', 'Cab 300. Rahul paid.'].map((s) => splitExpenses(s, c).length), [2, 2, 1]);
+  });
+  t('two sentences with a full stop between them are two expenses, and no wording can stop the reader', () => {
+    const c = { people, members: all, me: 'me' };
+    const got = (s) => splitExpenses(s, c).map((x) => { const d = parseExpense(x, c); return `${d.amount / 100} ${d.desc} ${Object.keys(d.paid)}`; });
+    const id = (n) => people.find((p) => p.name.startsWith(n)).id;
+    assert.deepEqual(got('Ola 230. The dinner was 1800 paid by Rahul'), ['230 Ola me', `1800 Dinner ${id('Rahul')}`]);
+    assert.deepEqual(got('Rahul paid 500 for cab. Priya paid 900 for lunch.'), [`500 Cab ${id('Rahul')}`, `900 Lunch ${id('Priya')}`]);
+    assert.deepEqual(got('Petrol 500. Deepak ne dalwaya phir toll 90 maine diya'), [`500 Petrol ${id('Deepak')}`, '90 Toll me']);
+    // "for Rahul" does not make Rahul the payer of the next amount.
+    assert.deepEqual(Object.keys(parseExpense('beach towel 500 Priya only, gave 200 tip to driver', c).paid), ['me']);
+    const list = readFileSync(new URL('./sentences.txt', import.meta.url), 'utf8').split('\n').filter((l) => l && l[0] !== '#').map((l) => l.split('|')[0].trim()), broke = [];
+    list.forEach((s, i) => { for (const [k, sep] of [[37, '. '], [211, ' '], [400, ', '], [555, ' and ']]) { const t2 = s + sep + list[(i + k) % list.length]; try { splitExpenses(t2, c); } catch { broke.push(t2); } } });
+    assert.deepEqual(broke, []);
+  });
+  t('an amount that was heard but not used is reported, and never on a sentence that was read right', () => {
+    const c = { people, members: all, me: 'me' }, un = (s) => parseExpense(s, c).unused;
+    assert.deepEqual(['dinner was around 2400 I think, Rahul paid. chips 75 90', 'dinner 1200, make it 1500', 'dinner 1200, actually 1500', '3 beers 180 each', 'dinner 2000 plus 10% tip', 'cab 2000 on 28 december', 'Rahul paid 500 and Priya paid 700 for lunch', 'dinner 1200 split by 3'].map(un), [[75, 90], [], [], [], [], [], [], []]);
+    const list = [...new Set(['sentences.txt', 'several-sentences.txt', 'paybacks.txt', 'names.txt'].flatMap((f) => readFileSync(new URL('./' + f, import.meta.url), 'utf8').split('\n').filter((l) => l && l[0] !== '#').map((l) => l.split('|')[0].trim())))];
+    const loud = list.filter((s) => splitExpenses(s, c).some((x) => un(x).length));
+    assert.deepEqual(loud, []);
+  });
+  t('how many there were is not the amount: "2 tickets 900", "900 for 3 beers", "cab 5 km 300"', () => {
+    const c = { people, members: all, me: 'me' }, got = (s) => splitExpenses(s, c).map((x) => { const d = parseExpense(x, c); return `${d.amount / 100} ${d.desc}`; }).join(', ');
+    const wrong = [];
+    for (const what of ['tickets', 'beers', 'chai', 'samose', 'plates momo', 'kg fish', 'packets chips', 'rooms', 'bottles']) for (const n of [2, 6, 'two', 'teen']) {
+      for (const s of [`got ${n} ${what} 900 from Rahul`, `${n} ${what} 900`, `${n} ${what} for 900`, `Rahul paid 900 for ${n} ${what}`, `${n} ${what} liye 900 ke`, `I ordered ${n} ${what}, it was 900`, `${n} ${what} came to 900 Priya paid`]) if (!/^900 [^,]*$/.test(got(s))) wrong.push(`${s} => ${got(s)}`);
+    }
+    assert.deepEqual(wrong, []);
+    const say = { '3 beers 540 and 2 pizzas 900': '540 Beers, 900 Pizzas', '3 beers 180 each': '540 Beers', 'cab 5 km 300': '300 Cab', 'auto 8 baje 120': '120 Auto', '2 nights 6000': '6000 Nights', '5 star hotel 6000': '6000 Star hotel',
+      'tea 10 coffee 120': '10 Tea, 120 Coffee', '10 chai 20 samose': '10 Chai, 20 Samose', 'dinner 1200 split 3 ways': '1200 Dinner', 'bill 2400 for 3 pizzas and 2 beers': '2400 Pizzas beers' };
+    for (const [s, want] of Object.entries(say)) assert.equal(got(s), want, s);
+  });
+  t('a calendar date is a date, never the amount: "12 december dinner 900", "3 days ago", "12/12"', () => {
+    const now = new Date(2026, 11, 31, 20).getTime(), c = { people, members: all, me: 'me', now }, day = (d) => { const x = new Date(d); return `${x.getDate()}/${x.getMonth() + 1}/${x.getFullYear()}`; };
+    const got = (s) => splitExpenses(s, c).map((x) => { const d = parseExpense(x, c); return `${d.amount / 100} ${d.desc} ${day(d.date)}`; }).join(', '), wrong = [];
+    const dates = { '12 december': '12/12/2026', 'dec 12th': '12/12/2026', '12th of december': '12/12/2026', 'twelve december': '12/12/2026', '28 nov': '28/11/2026', '12/12': '12/12/2026', '28/11/2026': '28/11/2026', '12 december 2025': '12/12/2025', '12 तारीख': '12/12/2026', '3 days ago': '28/12/2026', 'do din pehle': '29/12/2026', 'a week ago': '24/12/2026', '5 january': '5/1/2027', yesterday: '30/12/2026', aaj: '31/12/2026' };
+    for (const [d, want] of Object.entries(dates)) for (const s of [`${d} dinner 900`, `on ${d} dinner 900`, `${d} ko dinner 900`, `dinner 900 on ${d}`, `dinner on ${d} 900 paid by Rahul`, `${d} ka dinner 900 Rahul ne diya`]) if (got(s) !== `900 Dinner ${want}`) wrong.push(`${s} => ${got(s)}`);
+    assert.deepEqual(wrong, []);
+    const say = { '12 december lunch 500 and cab 300': '500 Lunch 12/12/2026, 300 Cab 12/12/2026', '12 december dinner 900 and 13 december cab 300': '900 Dinner 12/12/2026, 300 Cab 13/12/2026', 'dinner 900, 12 december nahi 13 december': '900 Dinner 13/12/2026',
+      'split 50/50 dinner 900': '900 Dinner 31/12/2026', 'dinner 900 1/2 Rahul': '900 Dinner 31/12/2026', 'rent for march 12000': '12000 Rent march 31/12/2026' };
+    for (const [s, want] of Object.entries(say)) assert.equal(got(s), want, s);
+    assert.equal(parseExpense('12 december dinner 900', c).slots.when, 'ok');
+  });
+  t('a number that names a place, a time or people is not the amount: "room 28 dinner 900", "at 8:30 pm", "3 of us"', () => {
+    const c = { people, members: all, me: 'me' }, got = (s) => splitExpenses(s, c).map((x) => { const d = parseExpense(x, c); return `${d.amount / 100} ${d.desc} ${Object.keys(d.split.parts).length}`; }).join(', '), wrong = [], n = all.length;
+    for (const x of ['room 28', 'room no 204', 'gate 2', 'table 5', 'seat 14', 'platform 12', 'sector 62', 'at 8 pm', '8:30 pm', 'at 8.30', "8 o'clock", 'raat 9 baje', '50 km', '30 minutes', '500 ml', '2nd', 'size 9', '2 adults 1 kid'])
+      for (const s of [`${x} dinner 900`, `dinner ${x} 900`, `dinner 900 ${x}`, `Rahul paid 900 for dinner ${x}`]) if (!new RegExp(`^900 [^,]*${n}$`).test(got(s))) wrong.push(`${s} => ${got(s)}`);
+    assert.deepEqual(wrong, []);
+    const say = { 'room 500': `500 Room ${n}`, 'room 1500 dinner 900': `1500 Room ${n}, 900 Dinner ${n}`, 'bus 40 train 90': `40 Bus ${n}, 90 Train ${n}`, '3 of us had dinner 1500': '1500 Dinner 3', '3 of us had dinner 1500 and cab 300': `1500 Dinner 3, 300 Cab ${n}`, 'Rahul paid 900 for dinner for 3': '900 Dinner 3' };
+    for (const [s, want] of Object.entries(say)) assert.equal(got(s), want, s);
+  });
+  t('two expenses joined by "and": each keeps its amount, its tip and its people', () => {
+    const c = { people, members: all, me: 'me' }, id = (n) => people.find((p) => p.name.startsWith(n)).id;
+    const one = (x) => { const d = parseExpense(x, c); return `${d.amount / 100} ${d.desc} ${Object.keys(d.paid)}`; }, got = (s) => splitExpenses(s, c).map(one);
+    assert.deepEqual(got('chai 80 and jet ski 1500 paid by Rahul'), ['80 Chai me', `1500 Jet ski ${id('Rahul')}`]);
+    assert.deepEqual(got('room rent 9000 and lunch 600 plus 50 tip').map((x) => x.split(' ')[0]), ['9000', '650']);
+    assert.deepEqual(got('Deepak booked the cab for 1500 and Rahul and Priya paid 1000 for dinner'), [`1500 Cab ${id('Deepak')}`, `1000 Dinner ${id('Rahul')},${id('Priya')}`]);
+    assert.equal(got('lunch 600 and 50 tip').length, 1);
+    // Any two of the everyday sentences joined: the share that comes out exactly right must not fall.
+    const full = (x) => { const d = parseExpense(x, c); return JSON.stringify([d.kind, d.amount, Object.entries(d.paid).sort(), Object.entries(d.split.parts).sort()]); };
+    const list = readFileSync(new URL('./sentences.txt', import.meta.url), 'utf8').split('\n').filter((l) => l && l[0] !== '#').map((l) => l.split('|')[0].trim()).filter((s) => splitExpenses(s, c).length === 1 && parseExpense(s, c).amount && !parseExpense(s, c).newNames.length && !/[.।]\s/.test(s) && !/total|sab|all of/i.test(s));
+    const right = list.filter((s, i) => { const o = list[(i + 211) % list.length]; return splitExpenses(`${s} and ${o}`, c).map(full).join() === [s, o].map(full).join(); }).length;
+    assert.ok(right / list.length > 0.78, `${right} of ${list.length}`);
+  });
+  t('a payment said together with an expense is its own payment: "dinner 1200 and Rahul returned 500 to me"', () => {
+    const c = { people, members: all, me: 'me' }, full = (x) => { const d = parseExpense(x, c); return JSON.stringify([d.kind, d.amount, Object.entries(d.paid).sort(), Object.entries(d.split.parts).sort()]); };
+    const list = ['sentences.txt', 'paybacks.txt'].flatMap((f) => readFileSync(new URL('./' + f, import.meta.url), 'utf8').split('\n').filter((l) => l && l[0] !== '#').map((l) => l.split('|')[0].trim())).filter((s) => { const d = parseExpense(s, c); return d.kind === 'settle' && !d.newNames.length && splitExpenses(s, c).length === 1 && !/usne/i.test(s); });
+    assert.ok(list.length > 60, String(list.length));
+    const wrong = [];
+    for (const p of list) for (const e of ['dinner 1200', 'cab 300 paid by Rahul', 'lunch 600 with Priya']) for (const s of [`${e} and ${p}`, `${p} aur ${e}`, `${e}, ${p}`]) if (splitExpenses(s, c).map(full).sort().join() !== [e, p].map(full).sort().join()) wrong.push(s);
+    assert.deepEqual(wrong, []);
+    // Money towards the same dinner stays inside it.
+    assert.equal(splitExpenses('dinner 1200, Rahul gave 500', c).length, 1);
+  });
+  t('told as a story: "we stopped for breakfast 640 Deepak paid", "one pizza 450", "Priya\'s medicine 240"', () => {
+    const c = { people, members: all, me: 'me' }, n = all.length, id = (x) => (x === 'me' ? 'me' : people.find((p) => p.name.startsWith(x)).id), wrong = [];
+    const check = (s, amount, payer, shares) => { const g = splitExpenses(s, c), d = parseExpense(g[0], c), got = [g.length, d.amount / 100, Object.keys(d.paid).join(), Object.values(d.split.parts).filter(Boolean).length, d.newNames.length].join(' '), want = [1, amount, id(payer), shares, 0].join(' '); if (got !== want) wrong.push(`${s} => ${got}, not ${want}`); };
+    for (const did of ['stopped for breakfast', 'had dinner', 'took a cab', 'visited the fort', 'watched a movie', 'crossed by ferry']) {
+      for (const we of ['we', 'we all', 'all of us']) check(`${we} ${did} 640 Deepak paid`, 640, 'Deepak', n);
+      check(`we ${did} 640`, 640, 'me', n); check(`we ${did} and Rahul paid 640`, 640, 'Rahul', n);
+    }
+    for (const what of ['medicine', 'phone charger', 'train ticket', 'tattoo']) { check(`Priya's ${what} 240`, 240, 'me', 1); check(`Priya ka ${what} 240`, 240, 'me', 1); check(`Priya's ${what} 240 paid by Rahul`, 240, 'Rahul', 1); }
+    check("Rahul's birthday dinner 4200 paid by Priya", 4200, 'Priya', n);
+    check('one pizza 450', 450, 'me', n); check('one night at the hostel 1800 Priya booked', 1800, 'Priya', n); check('cab one fifty', 150, 'me', n);
+    check('we paid 900 for lunch', 900, 'me', n); check('we went diving without Priya 3000 Rahul paid', 3000, 'Rahul', n - 1);
+    check("ordered from zomato 640 Deepak's phone", 640, 'Deepak', n); check("shopping 1300 Priya's personal", 1300, 'me', 1);
+    assert.deepEqual(wrong, []);
+  });
+  t('two amounts of two people: "Priya\'s ticket 900 and mine 800" is 1700, each their own', () => {
+    const c = { people, members: all, me: 'me' }, id = (x) => (x === 'me' ? 'me' : people.find((p) => p.name.startsWith(x)).id), wrong = [];
+    const check = (s, amount, payer, parts) => { const g = splitExpenses(s, c), d = parseExpense(g[0], c), got = JSON.stringify([g.length, d.amount / 100, Object.keys(d.paid), Object.entries(d.split.parts).filter(([, v]) => v).map(([k, v]) => (d.split.mode === 'exact' ? [k, v / 100] : [k])).sort()]), want = JSON.stringify([1, amount, [id(payer)], (parts || all.map((k) => [k])).map(([k, ...v]) => [parts ? id(k) : k, ...v]).sort()]); if (got !== want) wrong.push(`${s} => ${got}, not ${want}`); };
+    for (const x of ['ticket', 'lunch', 'room']) {
+      const two = [['Priya', 900], ['me', 800]];
+      for (const s of [`Priya's ${x} 900 and mine 800`, `Priya's ${x} 900, mine 800`, `Priya's ${x} 900 mine 800`, `my ${x} 800 and Priya's 900`, `Priya's ${x} was 900 and mine was 800`, `Priya ka ${x} 900 aur mera 800`]) check(s, 1700, 'me', two);
+      check(`Priya's ${x} 900 and mine 800 paid by Rahul`, 1700, 'Rahul', two);
+      check(`Priya's ${x} 900, Rahul's 700 and mine 800`, 2400, 'me', [...two, ['Rahul', 700]]);
+      check(`one ${x} 400 each for me and Rahul`, 800, 'me', [['me'], ['Rahul']]);
+    }
+    // A cost of the trip that carries a friend's name is everyone's.
+    check("Rahul's car petrol 1500", 1500, 'me'); check("Priya's mom's gift 900", 900, 'me'); check('Rahul lost the key, 500 fine, he paid', 500, 'Rahul');
+    assert.deepEqual(wrong, []);
+  });
+  t('nights, bottles and gifts: "3 nights stay 1600", "3 nights hotel 1500 per night", "beer 2 bottles 640", "Rahul bought me a coffee 180"', () => {
+    const c = { people, members: all, me: 'me' }, id = (x) => (x === 'me' ? 'me' : people.find((p) => p.name.startsWith(x)).id), wrong = [];
+    const check = (s, amount, payer, who) => { const g = splitExpenses(s, c), d = parseExpense(g[0], c), got = [g.length, d.amount / 100, Object.keys(d.paid), Object.keys(d.split.parts).filter((k) => d.split.parts[k]).sort()].join(' '), want = [1, amount, id(payer), (who ? [id(who)] : [...all]).sort()].join(' '); if (got !== want) wrong.push(`${s} => ${got}, not ${want}`); };
+    for (const x of ['3 nights stay', '2 days scooter', '3 day car rental', 'two days scooter', '4 hours boat', 'beer 2 bottles', 'cold coffee 4 pieces', 'chips two packets']) { check(`${x} 1600`, 1600, 'me'); check(`${x} 1600 paid by Rahul`, 1600, 'Rahul'); }
+    for (const [u, p] of [['nights', 'night'], ['hours', 'hour']]) for (const s of [`3 ${u} boat 1500 per ${p}`, `boat 1500 per ${p} for 3 ${u}`, `boat three ${u} 1500 per ${p}`, `boat 1500 a ${p} 3 ${u}`, `boat 3 ${u} at 1500`]) check(s, 4500, 'me');
+    check('hotel 1500 per night', 1500, 'me'); check('dinner at 9 1500', 1500, 'me'); check('3 nights 1600 each', 1600 * all.length, 'me');
+    check('Rahul bought me a coffee 180', 180, 'Rahul', 'me'); check('I got Rahul a coffee 180', 180, 'me', 'Rahul'); check('Rahul bought Priya lunch 180', 180, 'Rahul', 'Priya'); check('Rahul got us lunch 180', 180, 'Rahul');
+    check('spent 1200 on dinner Priya paid', 1200, 'Priya'); check('hotel payment 7000 I did', 7000, 'me'); check('sim recharge 299 Deepak ka', 299, 'me', 'Deepak');
+    assert.deepEqual(wrong, []);
+  });
+  t('prices for each, flight and train numbers, money to a stranger: "3 pizza 300 each", "flight 6E 204 6200", "Rahul transferred 5000 to the hotel"', () => {
+    const c = { people, members: all, me: 'me' }, id = (x) => (x === 'me' ? 'me' : people.find((p) => p.name.startsWith(x)).id), wrong = [];
+    const check = (s, amount, payer = 'me', out) => { const g = splitExpenses(s, c), d = parseExpense(g[0], c), got = [g.length, d.amount / 100, Object.keys(d.paid), Object.keys(d.split.parts).filter((k) => d.split.parts[k]).sort()].join(' '), want = [1, amount, id(payer), all.filter((k) => !out || k !== id(out)).sort()].join(' '); if (got !== want) wrong.push(`${s} => ${got}, not ${want}`); };
+    for (const x of ['pizza', 'thali', 'ticket']) for (const n of [2, 3, 4, 5]) { check(`${n} ${x} 300 each`, 300 * n); check(`${x} 300 x ${n}`, 300 * n); check(`${n} x ${x} 1200`, 1200); check(`${x} x ${n} 1200`, 1200); check(`${n} ${x} 300 each paid by Rahul`, 300 * n, 'Rahul'); }
+    for (const s of ['flight 6E 204 6200', 'Indigo 6E 204 ticket 6200', 'flight AI 302 6200', 'train 12951 tickets 6200', 'sunscreen spf 50 6200', '7up and chips 6200', 'petrol 10 litres 6200', 'rice 5 kg 6200']) check(s, 6200);
+    assert.deepEqual(splitExpenses('train 12500 and hotel 5000', c).map((x) => parseExpense(x, c).amount), [1250000, 500000]);
+    for (const who of ['Rahul', 'Priya']) { check(`${who} transferred 5000 to the hotel`, 5000, who); check(`${who} sent 5000 to the driver`, 5000, who); check(`${who} tipped the waiter 200`, 200, who); }
+    check('I transferred 5000 to the hotel', 5000); assert.equal(parseExpense('Rahul sent 500 to Priya', c).kind, 'settle');
+    assert.equal(parseExpense('dinner 3 people 300 each', c).amount, 90000);
+    check('lunch 1800 for three of us not Priya', 1800, 'me', 'Priya');
+    assert.deepEqual(wrong, []);
+  });
+  t('Hindi numbers from 19 to 99, in both scripts, alone and after a hundred', () => {
+    const c = { people, members: all, me: 'me' }, wrong = [], check = (s, n) => { const got = parseExpense(s, c).amount / 100; if (got !== n) wrong.push(`${s} => ${got}, not ${n}`); };
+    'unnis bees ikkis bais teis chaubis pachchis chhabbis sattais athais untis tees ikattis battis taintis chautis paintis chhattis saintis adtis untalis chalis iktalis bayalis taintalis chauwalis paintalis chhiyalis saintalis adtalis unchas pachas ikyavan bavan tirpan chauvan pachpan chhappan sattavan atthavan unsath saath iksath basath tirsath chausath painsath chhiyasath sadsath adsath unhattar sattar ikhattar bahattar tihattar chauhattar pachattar chhihattar satattar athattar unasi assi ikyasi bayasi tirasi chaurasi pachasi chhiyasi satasi athasi navasi nabbe ikyanve banve tiranve chauranve pachanve chhiyanve sattanve atthanve ninyanve'.split(' ').forEach((w, i) => { check(`teen sau ${w} ka petrol`, 319 + i); check(`${w} rupaye ki chai`, 19 + i); });
+    'उन्नीस बीस इक्कीस बाईस तेईस चौबीस पच्चीस छब्बीस सत्ताईस अट्ठाईस उनतीस तीस इकतीस बत्तीस तैंतीस चौंतीस पैंतीस छत्तीस सैंतीस अड़तीस उनतालीस चालीस इकतालीस बयालीस तैंतालीस चौवालीस पैंतालीस छियालीस सैंतालीस अड़तालीस उनचास पचास इक्यावन बावन तिरपन चौवन पचपन छप्पन सत्तावन अट्ठावन उनसठ साठ इकसठ बासठ तिरसठ चौंसठ पैंसठ छियासठ सड़सठ अड़सठ उनहत्तर सत्तर इकहत्तर बहत्तर तिहत्तर चौहत्तर पचहत्तर छिहत्तर सतहत्तर अठहत्तर उनासी अस्सी इक्यासी बयासी तिरासी चौरासी पचासी छियासी सत्तासी अट्ठासी नवासी नब्बे इक्यानवे बानवे तिरानवे चौरानवे पचानवे छियानवे सत्तानवे अट्ठानवे निन्यानवे'.split(' ').forEach((w, i) => check(`तीन सौ ${w} का पेट्रोल`, 319 + i));
+    for (const [w, n] of [['3 sau 20', 320], ['2 hazaar 500', 2500], ['5 hundred 50', 550], ['paune do sau', 175], ['paune do hazaar', 1750]]) { check(`${w} ka petrol`, n); check(`petrol ${w}`, n); }
+    // "saath" is 60 after a hundred and "with" next to a name.
+    assert.equal(parseExpense('dinner 900 Rahul ke saath', c).amount, 90000);
+    assert.deepEqual(wrong, []);
+  });
+  t('who paid, said in other ways: "Rahul had already paid 1500", "Rahul is paying", "Rahul paid my entry 200"', () => {
+    const c = { people, members: all, me: 'me' }, id = (x) => (x === 'me' ? 'me' : people.find((p) => p.name.startsWith(x)).id), wrong = [];
+    const check = (s, amount, payer, who) => { const d = parseExpense(s, c), got = [d.amount / 100, Object.keys(d.paid), Object.keys(d.split.parts).filter((k) => d.split.parts[k]).sort(), d.newNames.length].join(' '), want = [amount, id(payer), (who || all).slice().sort(), 0].join(' '); if (got !== want) wrong.push(`${s} => ${got}, not ${want}`); };
+    for (const v of ['had already paid', 'already paid', 'just paid', 'also paid', 'finally paid', 'later paid', 'is paying', 'will be paying', 'ended up paying', 'had to pay']) { check(`Rahul ${v} 1500 for the tickets`, 1500, 'Rahul'); check(`tickets 1500 Rahul ${v}`, 1500, 'Rahul'); }
+    check("Rahul's turn, dinner 1900", 1900, 'Rahul');
+    for (const x of ['entry', 'lunch', 'phone recharge']) { check(`Rahul paid my ${x} 200`, 200, 'Rahul', ['me']); check(`Rahul ne meri ${x} li 200`, 200, 'Rahul', ['me']); check(`I paid Rahul's ${x} 200`, 200, 'me', [id('Rahul')]); check(`paid 200 for ${x} on behalf of Rahul`, 200, 'me', [id('Rahul')]); }
+    const rest = all.filter((k) => k !== id('Rahul')); check('Rahul is vegetarian so chicken 600 without him', 600, 'me', rest); check('between the three of us not counting Rahul 1800 lunch', 1800, 'me', rest);
+    assert.equal(parseExpense('Rahul just paid me back 300', c).kind, 'settle');
+    assert.deepEqual(wrong, []);
+  });
+  t('plain sentences: each way to write an amount, with each way to say who paid and who shares', () => {
+    const team = [['me', 'Namit'], ['dee', 'Deepak'], ['pri', 'Priya'], ['rah', 'Rahul']].map(([id, name]) => ({ id, name })), c = { people: team, members: team.map((p) => p.id), me: 'me' }, wrong = [];
+    const things = ['dinner', 'cab', 'petrol', 'hotel', 'movie tickets', 'boat ride', 'room service', 'car rental', 'medicine', 'phone recharge', 'a pizza', 'water bottles', 'birthday cake'];
+    const amounts = [['900', 900], ['1,800', 1800], ['₹450', 450], ['2k', 2000], ['1.5k', 1500], ['12 hundred', 1200], ['two thousand', 2000], ['1 lakh', 100000], ['do hazaar', 2000], ['paanch sau', 500], ['teen sau pachas', 350], ['99', 99], ['450 rupees', 450], ['rs 640', 640], ['1250.50', 1250.5], ['fifteen hundred', 1500], ['five hundred and fifty', 550]];
+    const paid = [['#', 'me'], ['# paid by Rahul', 'rah'], ['Rahul paid for #', 'rah'], ['Rahul ne # diya', 'rah'], ['# Priya paid', 'pri'], ['maine # diya', 'me'], ['# by Deepak', 'dee'], ['Deepak covered #', 'dee'], ['# on my card', 'me'], ['spent on #', 'me']];
+    const shared = [['', 'dee,me,pri,rah'], [' split equally', 'dee,me,pri,rah'], [' for me and Rahul', 'me,rah'], [' except Deepak', 'me,pri,rah'], [' only for Priya', 'pri'], [' without Rahul', 'dee,me,pri'], [' split between me and Priya', 'me,pri'], [' for Deepak and Priya', 'dee,pri'], [' sab ke liye', 'dee,me,pri,rah'], [' Rahul ko chhodkar', 'dee,me,pri'], [' yesterday', 'dee,me,pri,rah']];
+    const orders = [(x, n) => `${x} ${n}`, (x, n) => `${n} ${x}`, (x, n) => `${x} was ${n}`, (x, n) => `${n} for ${x}`];
+    let n = 0;
+    for (const [said, amount] of amounts) for (const [p, payer] of paid) for (const [how, who] of shared) for (const order of orders) {
+      if (++n % (process.env.FULL ? 1 : 7)) continue;
+      const s = p.replace('#', order(things[n % things.length], said)) + how, cut = splitExpenses(s, c), d = parseExpense(cut[0], c);
+      const got = [cut.length, d.amount / 100, Object.keys(d.paid), Object.keys(d.split.parts).filter((k) => d.split.parts[k]).sort()].join('|');
+      if (got !== `1|${amount}|${payer}|${who}`) wrong.push(`${s} => ${got}`);
+    }
+    assert.deepEqual(wrong, []);
+  });
+  // "Rahul paid 900 for dinner and 340 for cab": one list, one payer. After a full stop, or with anything else in between, a bare amount is mine.
+  const onePayer = (l, sep) => (/\./.test(sep) || !/^Rahul paid \d+ for /.test(l[0]) || !l.slice(1).every((x) => /^\d+ for /.test(x)) ? l : [l[0], ...l.slice(1).map((x) => `Rahul paid ${x}`)]);
+  t('two expenses in one breath: each way to say one, next to each way to say the other', () => {
+    const team = [['me', 'Namit'], ['dee', 'Deepak'], ['pri', 'Priya'], ['rah', 'Rahul']].map(([id, name]) => ({ id, name })), c = { people: team, members: team.map((p) => p.id), me: 'me' }, wrong = [];
+    const ways = ['# N', '# N paid by Rahul', '# N Priya paid', 'Rahul paid N for #', 'Rahul ne # N diya', 'maine # N diya', '# N for me and Rahul', '# N only for Rahul and Deepak', '# N except Deepak', "# N Deepak didn't eat", '# N split between me and Priya', 'N for #', '# N with Priya', '# was N and Rahul paid', 'Rahul and Priya paid N for #', '# N for everyone', 'I paid N for #', '# N Rahul ke liye', '# N each', '# N Rahul ko chhodkar'];
+    const one = (x) => { const d = parseExpense(x, c); return JSON.stringify([d.kind, d.amount, Object.entries(d.paid).sort(), Object.entries(d.split.parts).filter(([, v]) => v).sort(), d.newNames.length]); };
+    let n = 0;
+    for (const a of ways) for (const b of ways) for (const [x, y] of [['dinner', 'cab'], ['petrol', 'lunch'], ['movie tickets', 'medicine']]) for (const s of [' and ', ', ', ' aur ', ' then ', '. ']) {
+      if (++n % (process.env.FULL ? 1 : 11)) continue;
+      const l = a.replace('#', x).replace('N', 900), r = b.replace('#', y).replace('N', 340), got = splitExpenses(l + s + r, c);
+      if (got.map(one).join() !== onePayer([l, r], s).map(one).join()) wrong.push(`${l}${s}${r} => ${got.join(' || ')}`);
+    }
+    assert.deepEqual(wrong, []);
+    // One expense stays one.
+    for (const s of ['dinner 900 Rahul and Priya paid', 'dinner 1200, beer 300 Rahul', 'dinner. Rahul paid. 900', 'dinner 900 for me and Rahul and Priya', 'lunch 900. Rahul paid']) assert.equal(splitExpenses(s, c).length, 1, s);
+  });
+  t('three expenses in one breath, and a correction between two or at the end', () => {
+    const team = [['me', 'Namit'], ['dee', 'Deepak'], ['pri', 'Priya'], ['rah', 'Rahul']].map(([id, name]) => ({ id, name })), c = { people: team, members: team.map((p) => p.id), me: 'me' }, wrong = [];
+    const ways = ['# N', '# N paid by Rahul', '# N Priya paid', 'Rahul paid N for #', 'Rahul ne # N diya', '# N for me and Rahul', '# N except Deepak', '# N split between me and Priya', 'N for #', '# N Rahul ke liye'], put = (w, x, n) => w.replace('#', x).replace('N', n);
+    const one = (x) => { const d = parseExpense(x, c); return JSON.stringify([d.kind, d.amount, Object.entries(d.paid).sort(), Object.entries(d.split.parts).filter(([, v]) => v).sort(), d.newNames.length]); };
+    const check = (s, want) => { const got = splitExpenses(s, c); if (got.map(one).join() !== want.map(one).join()) wrong.push(`${s} => ${got.join(' || ')}`); };
+    let n = 0;
+    for (const a of ways) for (const b of ways) for (const d of ways) for (const [s1, s2] of [[', ', ' and '], [' and ', ' and '], ['. ', '. '], [' aur ', ' phir ']]) {
+      if (++n % (process.env.FULL ? 1 : 13)) continue;
+      const l = [put(a, 'dinner', 900), put(b, 'cab', 340), put(d, 'beer', 1250)]; check(l[0] + s1 + l[1] + s2 + l[2], onePayer(l, s1));
+    }
+    for (const fix of ['actually 1500', 'no 1500', 'make it 1500', 'change it to 1500', '1500 not 900', 'I mean 1500']) for (const b of ways) { const r = put(b, 'cab', 340); check(`dinner 900, ${fix} and ${r}`, ['dinner 1500', r]); check(`${r} and dinner 900 ${fix}`, [r, 'dinner 1500']); }
+    for (const day of ['', 'today ', 'yesterday ']) check(`${day}hotel 6000 Rahul, dinner 1400 Priya, cab 300 me`, ['hotel 6000 paid by Rahul', 'dinner 1400 paid by Priya', 'cab 300 paid by me']);
+    for (const b of ways) { const r = put(b, 'cab', 340); check(`dinner 900, no Rahul paid and ${r}`, ['dinner 900 paid by Rahul', r]); check(`dinner 900, remove Priya and ${r}`, ['dinner 900 except Priya', r]); }
+    assert.deepEqual(wrong, []);
+  });
+  t('bill: a tip or total with a comma, or half in digits, is one amount', () => {
+    for (const [said, want, payer = 'me'] of [['tip 1,200', 5200], ['service charge 1,250 and Rahul paid', 5250, 'rah'], ['beer sirf Rahul ki, tip 1,000', 5000], ['actually 4,500', 4500], ['total was 1,04,500', 104500], ['tip 1 hundred', 4100], ['Rahul paid, tip 2 hundred 50', 4250, 'rah'], ['discount 1 thousand 200', 2800]]) {
+      const items = ['Paneer Tikka', 'Beer'].map((name) => ({ name, amount: 200000, who: [...all] })), d = parseExpense(billWords(said, items, { people, me: 'me', members: all }).rest, { people, me: 'me', members: all, base: 4000 });
+      assert.deepEqual([d.amount / 100, Object.keys(d.paid).join() || 'me'], [want, payer], said);
+    }
+  });
   t('bill: "thi" is not the tea', () => {
     const r = billWords('beer Rahul ki thi', ['Tea', 'Beer'].map((name) => ({ name, amount: 100, who: [...all] })), { people, me: 'me', members: all });
     assert.deepEqual(r.items.map((i) => i.who.length), [4, 1]);

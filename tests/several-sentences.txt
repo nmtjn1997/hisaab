@@ -76,3 +76,21 @@ cab 220 then snacks 150 paid by Priya | 220:me:all ; 150:Priya:all
 कॉफी दो सौ ऑटो सौ मूवी आठ सौ | 200:me:all ; 100:me:all ; 800:me:all
 दीपक ने पांच सौ की वाइन ली और राहुल ने तीन सौ का केक | 500:Deepak:all ; 300:Rahul:all
 दूध 60 फिर सब्जी 210 राहुल ने ली | 60:me:all ; 210:Rahul:all
+# amounts a phone writes half in digits, or with commas
+cab 5 hundred lunch 1 thousand 200 | 500:me:all ; 1200:me:all
+cab 5 hundred Rahul paid and dinner 2 thousand 800 Priya paid | 500:Rahul:all ; 2800:Priya:all
+hotel 1 lakh 20,000, cab 5 hundred | 120000:me:all ; 500:me:all
+deposit 10 thousand and wine 2 thousand 200 paid by Deepak | 10000:me:all ; 2200:Deepak:all
+lunch 9 hundred then cab 3 hundred 50 | 900:me:all ; 350:me:all
+hotel 12 thousand 500 paid by Deepak, petrol 7 hundred paid by Rahul | 12500:Deepak:all ; 700:Rahul:all
+breakfast 4 hundred, lunch 8 hundred, dinner 1 thousand 6 hundred | 400:me:all ; 800:me:all ; 1600:me:all
+villa 2 lakh 50 thousand | 250000:me:all
+boat 1 thousand 50 rupees | 1050:me:all
+scuba 2 thousand 300 for Rahul and Priya | 2300:me:Rahul+Priya
+hotel 1,20,000 paid by Deepak, cab 1,250 | 120000:Deepak:all ; 1250:me:all
+dinner 2,800,lunch 1,100 | 2800:me:all ; 1100:me:all
+hotel 12,500 | 12500:me:all
+hotel 12,500 paid by Rahul | 12500:Rahul:all
+dinner 1,800 and cab 1,200 | 1800:me:all ; 1200:me:all
+dinner 1,800, Rahul paid | 1800:Rahul:all
+flight 24,000 Priya paid, hotel 18,500 Deepak paid, cab 2,200 | 24000:Priya:all ; 18500:Deepak:all ; 2200:me:all

@@ -1,7 +1,7 @@
 // Live groups: push local changes, pull everyone else's, merge by updatedAt.
 // The group key lives only on devices and in the link's #fragment.
 import * as S from './store.js';
-import { mergeGroup, cleanGroup, isNewer, mergeGone, removedFrom } from './merge.js';
+import { mergeGroup, cleanGroup, isNewer, setTime, settingsText, mergeGone, removedFrom } from './merge.js';
 
 export const API = 'https://hisaab-sync.backinstock.workers.dev/g/';
 
@@ -32,7 +32,7 @@ export function payload(gid) {
   for (const e of exps) { const { gid: _g, imported: _i, ...rest } = mapExp(e, f); expenses[rest.id] = rest; }
   const comments = {};
   for (const c of Object.values(st.comments || {})) if (c.gid === gid) { const { gid: _g, ...rest } = c; comments[c.id] = { ...rest, by: f(c.by) }; }
-  const meta = g.metaAt ? { weights: mapObj(g.weights, f), removed: (g.removed || []).map(f), gone: mapObj(g.gone, f), cur: g.cur || null, budget: g.budget || null, start: g.start || null, end: g.end || null, ...(g.files === undefined ? {} : { files: g.files }), at: g.metaAt } : null;
+  const meta = g.metaAt ? { weights: mapObj(g.weights, f), removed: (g.removed || []).map(f), gone: mapObj(g.gone, f), cur: g.cur || null, budget: g.budget || null, start: g.start || null, end: g.end || null, ...(g.files === undefined ? {} : { files: g.files }), at: g.metaAt, ...(g.setAt === undefined ? {} : { setAt: g.setAt }) } : null;
   return { name: g.name, nameAt: g.nameAt || g.createdAt || 0, members: g.members.map(f), people, expenses, comments, meta };
 }
 
@@ -71,9 +71,15 @@ export function apply(gid, raw) {
   }
   const members = data.members.map(f);
   for (const m of members) if (!g.members.includes(m)) { g.members.push(m); changed++; }
+  // Two phones with the same stamp: the group's copy wins, so all phones agree.
   // Members cannot change group settings, so the server's copy always wins on their phones.
   const member = g.live?.admin === false;
-  if (data.meta && (member ? JSON.stringify(data.meta) !== JSON.stringify(g.metaSeen || null) : (data.meta.at || 0) > (g.metaAt || 0))) { g.metaSeen = data.meta; Object.assign(g, { removed: (data.meta.removed || []).map(f), cur: data.meta.cur, budget: data.meta.budget, start: data.meta.start, end: data.meta.end, metaAt: data.meta.at, ...(data.meta.weights ? { weights: mapObj(data.meta.weights, f) } : {}), ...(data.meta.files === undefined ? {} : { files: data.meta.files }) }); changed++; }
+  const m = data.meta, own = { ...g, at: g.metaAt, weights: mapObj(g.weights, toRemote(g)) }, seen = member && JSON.stringify(m) === JSON.stringify(g.metaSeen || null);
+  if (m && !seen && (member || setTime(m) > setTime(own) || (setTime(m) === setTime(own) && settingsText(m) !== settingsText(own, m)))) {
+    Object.assign(g, { cur: m.cur || (g.curHere ? g.cur : null), budget: m.budget, start: m.start, end: m.end, setAt: setTime(m), ...(m.weights ? { weights: mapObj(m.weights, f) } : {}), ...(m.files === undefined ? {} : { files: m.files }) });
+    changed++;
+  }
+  if (m && !seen && (member || (m.at || 0) > (g.metaAt || 0))) { g.metaSeen = m; g.setAt ??= g.metaAt || 0; Object.assign(g, { removed: (m.removed || []).map(f), metaAt: m.at }); changed++; }
   if (data.meta) {
     const gone = mergeGone(member ? {} : g.gone, mapObj(data.meta.gone, f)), removed = removedFrom(g.removed, gone);
     if (JSON.stringify(removed) !== JSON.stringify([...(g.removed || [])].sort())) changed++;
@@ -81,7 +87,7 @@ export function apply(gid, raw) {
   }
   // Someone deleted on this phone returns only while the group really has them.
   for (const rid in data.people) { const id = f(rid), p = st.people[id]; if (p?.deleted && id !== st.me && g.members.includes(id) && !(g.removed || []).includes(id)) p.deleted = false; }
-  if ((data.nameAt || 0) > (g.nameAt || 0) || (member && (data.name !== g.name || data.nameAt !== g.nameAt))) { g.name = data.name; g.nameAt = data.nameAt; changed++; }
+  if ((data.nameAt || 0) > (g.nameAt || 0) || (data.nameAt && data.nameAt === g.nameAt && data.name !== g.name) || (member && (data.name !== g.name || data.nameAt !== g.nameAt))) { g.name = data.name; g.nameAt = data.nameAt; changed++; }
   return changed;
 }
 

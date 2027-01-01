@@ -10,7 +10,9 @@ const WORDS = {
   बीच: 'beech', बांट: 'baant', बांटो: 'baanto', बराबर: 'barabar', सिर्फ: 'sirf', केवल: 'sirf', छोड़कर: 'chhodkar', छोड़के: 'chhodke', आधा: 'half', प्रतिशत: '%', लोग: 'log', लोगों: 'log',
   नहीं: 'nahi', हटाओ: 'hatao', हटा: 'hata', निकालो: 'nikalo', जोड़ो: 'jodo', नाम: 'naam',
   // money and days
+  डॉलर: 'dollar', डालर: 'dollar', यूरो: 'euro', दिरहम: 'dirham', बाट: 'baht', बाहट: 'baht', पाउंड: 'pound', येन: 'yen', रिंगिट: 'ringgit',
   रुपये: 'rupaye', रुपए: 'rupaye', रूपये: 'rupaye', रुपया: 'rupaye', रुपयों: 'rupaye', सौ: 'sau', हजार: 'hazaar', लाख: 'lakh', डेढ़: 'dedh', ढाई: 'dhai', साढ़े: 'saade',
+  डबल: 'double', सुबह: 'subah', दोपहर: 'dopahar', शाम: 'shaam', रात: 'raat',
   आज: 'today', कल: 'kal', परसों: 'day before yesterday', सोमवार: 'monday', मंगलवार: 'tuesday', बुधवार: 'wednesday', गुरुवार: 'thursday', शुक्रवार: 'friday', शनिवार: 'saturday', रविवार: 'sunday', इतवार: 'sunday',
   // things people split, so they get their category
   ड्राइवर: 'driver', वेटर: 'waiter', गार्ड: 'guard', गाइड: 'guide', चाय: 'chai', सवा: 'sava', बिना: 'bina', अलावा: 'alawa',
@@ -23,7 +25,7 @@ const WORDS = {
 // One spelling per word: dots under letters go, and both nasal marks count as one.
 const plain = (w) => w.normalize('NFD').replace(/़/g, '').replace(/ँ/g, 'ं').normalize('NFC');
 const KNOWN = new Map([...NUM.map((w, i) => [plain(w), i === 1 ? 'ek' : i === 2 ? 'do' : String(i)]), ...Object.entries(WORDS).map(([k, v]) => [plain(k), v])]);
-for (const [k, v] of [['छः', '6'], ['छ', '6'], ['छे', '6'], ['पन्द्रह', '15'], ['पच्चिस', '25']]) KNOWN.set(k, v);
+for (const [k, v] of [['छः', '6'], ['छ', '6'], ['छे', '6'], ['पन्द्रह', '15'], ['पच्चिस', '25'], ['चौवालीस', '44'], ['चौआलीस', '44']]) KNOWN.set(k, v);
 
 const CONS = { क: 'k', ख: 'kh', ग: 'g', घ: 'gh', ङ: 'n', च: 'ch', छ: 'chh', ज: 'j', झ: 'jh', ञ: 'n', ट: 't', ठ: 'th', ड: 'd', ढ: 'dh', ण: 'n', त: 't', थ: 'th', द: 'd', ध: 'dh', न: 'n', प: 'p', फ: 'ph', ब: 'b', भ: 'bh', म: 'm', य: 'y', र: 'r', ल: 'l', ळ: 'l', व: 'v', श: 'sh', ष: 'sh', स: 's', ह: 'h' };
 const DOTTED = { ज: 'z', फ: 'f' };

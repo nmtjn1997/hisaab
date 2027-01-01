@@ -11,25 +11,39 @@ export const fmt = (p, cur = '₹') => (p < 0 ? '-' : '') + cur + (Math.abs(p) %
 
 /**
  * Trip budget pace. Amounts in paise, times in ms. start/end optional (whole days, inclusive).
- * @returns {{spent, budget, left, pct, over, daysLeft, perDayLeft, perDaySoFar, onTrack}}
+ * daysLeft counts the days after today. Before the trip there is no pace yet: what is paid by then is bookings.
+ * @returns {{spent, budget, left, pct, over, daysLeft, perDayLeft, perDaySoFar, onTrack, lastDay}}
  */
 export function budgetStatus({ budget, spent, start, end, now = Date.now() }) {
   const day = 864e5, d0 = (t) => { const x = new Date(t); x.setHours(0, 0, 0, 0); return x.getTime(); };
   const left = budget - spent;
   const pct = budget ? Math.min(999, Math.round((spent / budget) * 100)) : 0;
-  let daysLeft = null, perDayLeft = null, perDaySoFar = null, onTrack = null;
+  let lastDay = false, daysLeft = null, perDayLeft = null, perDaySoFar = null, onTrack = null;
   if (start) {
+    const before = d0(now) < d0(start);
     const elapsed = Math.max(1, Math.floor((d0(Math.min(now, end || now)) - d0(start)) / day) + 1);
-    perDaySoFar = Math.round(spent / elapsed / 100) * 100; // whole rupees read better
+    if (!before) perDaySoFar = Math.round(spent / elapsed / 100) * 100; // whole rupees read better
     if (end) {
       const total = Math.max(1, Math.floor((d0(end) - d0(start)) / day) + 1);
-      daysLeft = Math.max(0, total - elapsed + (now < start ? 0 : 0));
-      if (now < start) daysLeft = total;
+      daysLeft = before ? total : Math.max(0, total - elapsed);
+      lastDay = d0(now) === d0(end);
       perDayLeft = daysLeft ? Math.floor(Math.max(0, left) / daysLeft / 100) * 100 : 0;
-      onTrack = spent <= Math.round((budget * Math.min(total, elapsed)) / total);
+      if (!before) onTrack = spent <= Math.round((budget * Math.min(total, elapsed)) / total);
     }
   }
-  return { spent, budget, left, pct, over: left < 0, daysLeft, perDayLeft, perDaySoFar, onTrack };
+  return { spent, budget, left, pct, over: left < 0, daysLeft, perDayLeft, perDaySoFar, onTrack, lastDay };
+}
+
+/**
+ * Over how many days "per day" is counted, both ends included. A trip with dates counts its own days, so
+ * tickets bought earlier do not stretch it; other groups run to their last expense, so the number stands
+ * still when the trip is over. Your own spending runs to today.
+ */
+export function spendDays(dates, { start, end, from, toLast, now = Date.now() } = {}) {
+  const day = (t) => Math.round(new Date(t).setHours(12, 0, 0, 0) / 864e5), today = day(now);
+  if (start && end) return Math.max(1, (today < day(start) || today > day(end) ? day(end) : today) - day(start) + 1);
+  const first = from ? day(from) : Math.min(...dates.map(day)), last = Math.max(...dates.map(day));
+  return Math.max(1, (toLast ? last : Math.max(today, first)) - first + 1);
 }
 
 // Split `total` across keys by integer weights; remainder paise go to the
@@ -124,13 +138,21 @@ export function pairwise(expenses, me) {
   for (const e of expenses) {
     const tot = sumVals(e.paid);
     if (!tot) continue;
+    // Each debtor's share is cut over the payers in proportion. Rounding the running totals, not each
+    // piece, makes the pieces add up exactly to what each one owed and paid.
+    const cut = (o, p) => Math.round((o * p) / tot);
+    let o0 = 0;
     for (const debtor in e.owed) {
+      const o1 = o0 + e.owed[debtor];
+      let p0 = 0;
       for (const payer in e.paid) {
+        const p1 = p0 + e.paid[payer], amt = cut(o1, p1) - cut(o0, p1) - cut(o1, p0) + cut(o0, p0);
+        p0 = p1;
         if (debtor === payer) continue;
-        const amt = Math.round((e.owed[debtor] * e.paid[payer]) / tot);
         if (payer === me) r[debtor] = (r[debtor] || 0) + amt;
         else if (debtor === me) r[payer] = (r[payer] || 0) - amt;
       }
+      o0 = o1;
     }
   }
   for (const k in r) if (!r[k]) delete r[k];
@@ -147,12 +169,21 @@ export function pairwise(expenses, me) {
 export function dueNudges(nets, expenses, me, reminded = {}, now = Date.now()) {
   const week = 7 * 864e5;
   const out = [];
+  // What they paid back clears the oldest first, so a part payment does not start the count again.
+  const lines = {};
+  for (const e of [...expenses].sort((a, b) => a.date - b.date)) {
+    if (!(me in e.paid) && !(me in e.owed)) continue;
+    for (const [pid, n] of Object.entries(pairwise([e], me))) {
+      const l = (lines[pid] ||= { open: [], back: 0 });
+      if (n > 0) l.open.push([e.date, n]); else l.back -= n;
+    }
+  }
   for (const [pid, amount] of Object.entries(nets)) {
     if (amount <= 0) continue;
-    // Oldest expense where I paid and they owe, after their last settle-up with me.
-    const lastSettle = Math.max(0, ...expenses.filter((e) => e.kind === 'settle' && pid in e.paid && me in e.owed).map((e) => e.date));
-    const open = expenses.filter((e) => e.kind !== 'settle' && me in e.paid && pid in e.owed && e.date > lastSettle).map((e) => e.date);
-    const since = open.length ? Math.min(...open) : now;
+    const { open, back: paid } = lines[pid] || { open: [], back: 0 };
+    let back = paid;
+    while (open.length && back >= open[0][1]) back -= open.shift()[1];
+    const since = open.length ? open[0][0] : now;
     const days = Math.floor((now - since) / 864e5);
     const last = reminded[pid] || 0;
     out.push({ pid, amount, days, lastReminded: last || null, due: now - since >= week && now - last >= week });

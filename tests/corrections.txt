@@ -39,3 +39,23 @@ lunch 900 paid by Priya | Priya ki jagah Deepak | 900 | Deepak | all
 लंच 900 | दीपक और राहुल को हटा दो | 900 | me | me+Priya
 प्रिया के साथ टैक्सी 400 | राहुल भी था | 400 | me | me+Priya+Rahul
 प्रिया ने लंच के 900 दिए | प्रिया की जगह दीपक | 900 | Deepak | all
+# amounts a phone writes half in digits
+cab 400 | no 5 hundred | 500 | me | all
+cab 400 | actually 5 hundred | 500 | me | all
+hotel 12000 | sorry 12 thousand 500 | 12500 | me | all
+hotel 12 thousand 500 | not 12 thousand 500 but 13 thousand | 13000 | me | all
+dinner 1 thousand 200 | dinner 1 thousand 500 | 1500 | me | all
+villa 1 lakh 20,000 | make it 1 lakh 30,000 | 130000 | me | all
+lunch 9 hundred | paid by Rahul | 900 | Rahul | all
+lunch 9 hundred | plus 1 hundred tip | 1000 | me | all
+lunch 900 | plus 50 tip | 950 | me | all
+hotel 2 thousand 800 | without Priya | 2800 | me | me+Rahul+Deepak
+cab 5 hundred | nahi 6 hundred | 600 | me | all
+villa 1 lakh 20 thousand | change it to 1 lakh | 100000 | me | all
+dinner 1 thousand 200 | not 1 thousand 200, 1 thousand 800 | 1800 | me | all
+dinner 1 thousand 200 | the amount is 1 thousand 800 | 1800 | me | all
+beers 6 hundred | 6 hundred 50 | 650 | me | all
+hotel 12,000 | sorry 12,500 | 12500 | me | all
+dinner 1,800 | Rahul paid | 1800 | Rahul | all
+dinner 1,800 | no 1,900 | 1900 | me | all
+dinner 1,800 | plus 1,000 tip | 2800 | me | all

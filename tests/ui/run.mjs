@@ -343,6 +343,13 @@ t('people: someone who left is not charged when an expense repeats', { at: '#/g/
   const [c, ...more] = copies(await h.state()); assert.equal(more.length, 0);
   assert.deepEqual([c.amount, c.owed, c.split.parts], [30000, { me1: 15000, dee1: 15000 }, { me1: 1, dee1: 1 }]);
 });
+t('add: moving the date of a monthly expense does not add the past months again', { at: '#/e/r1/edit', expenses: { r1: { ...rent('me1').r1, date: Date.now() - 95 * DAY } } }, async (h) => {
+  const before = copies(await h.state()).length; assert.ok(before >= 2);
+  if (!(await h.page.locator('#dt').isVisible())) await h.page.locator('details.more summary').click();
+  const d = new Date(Date.now() - 97 * DAY); await h.page.locator('#dt').fill(`${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`);
+  await h.page.locator('#save').click(); await h.page.waitForTimeout(400);
+  const s = await h.state(); assert.equal(new Date(s.expenses.r1.date).toDateString(), d.toDateString()); assert.equal(copies(s).length, before);
+});
 t('people: a repeating expense paid by someone who left stops, and says why', { at: '#/e/r1', expenses: rent('pri1'), group: left }, async (h) => {
   assert.equal(copies(await h.state()).length, 0);
   assert.match(await h.page.locator('#view').innerText(), /Priya left/);
@@ -559,6 +566,27 @@ t('two at once: an amount it cannot place is shown, one tap makes it an expense'
   await h.page.locator('#save').click(); await h.tick(1500); await h.page.locator('#save').click(); await h.tick(1500);
   assert.deepEqual(await rowsOf(h), ['Kokum 100 me1', 'Pizza 900 me1']);
 });
+t('an amount that was heard but not used is shown on the mic and on the form', { at: A }, async (h) => {
+  await h.mic(); await h.say([['cab 800 paid by Rahul and 90 for him', true]]);
+  assert.match(await h.page.locator('.listen').innerText(), /Heard ₹90 too, but it is not in this expense/);
+  if (process.env.SHOT) await h.page.screenshot({ path: path.join(process.env.SHOT, 'unused-mic.png') });
+  await h.page.getByRole('button', { name: 'Done' }).click(); await h.tick(2600);
+  assert.match(await h.page.locator('#pv').innerText(), /Heard ₹90 too/);
+  if (process.env.SHOT) await h.page.screenshot({ path: path.join(process.env.SHOT, 'unused-form.png') });
+  await h.page.locator('#smart').fill('cab 800 paid by Rahul'); await h.tick(2600);
+  assert.ok(!/Heard ₹/.test(await h.page.locator('#pv').innerText()));
+});
+t('two at once: an expense and a payment are saved as an expense and a payment', { at: A }, async (h) => {
+  await h.mic(); await h.say([['dinner 1200 and Rahul returned 500 to me', true]]);
+  assert.match(await h.page.locator('.listen').innerText(), /Then: Rahul paid you ₹500/);
+  await h.page.getByRole('button', { name: 'Done' }).click(); await h.tick(2600);
+  await h.page.locator('#save').click(); await h.tick(1500);
+  assert.match(await h.page.locator('body').innerText(), /Added\. Now the payment/);
+  if (process.env.SHOT) await h.page.screenshot({ path: path.join(process.env.SHOT, 'pay-second.png') });
+  await h.page.locator('#save').click(); await h.tick(1500);
+  const saved = Object.values((await h.state()).expenses).filter((e) => !e.deleted).map((e) => `${e.kind} ${e.amount / 100} ${Object.keys(e.paid)}>${Object.keys(e.owed).length}`).sort();
+  assert.deepEqual(saved, ['expense 1200 me1>4', 'settle 500 rah1>1']);
+});
 t('two at once: "It is one expense" keeps it as one', { at: A }, async (h) => {
   await h.page.locator('#smart').fill('petrol 500 and snacks 60'); await h.tick(2600);
   await h.page.getByRole('button', { name: 'It is one expense' }).click(); await h.tick(300);
@@ -633,7 +661,18 @@ t('file: an ordinary bill picked after a ticket drops the ticket details', { at:
   await pick(h, 'dinner'); await h.page.waitForSelector('#whohad', { timeout: 20000 });
   assert.equal(await h.page.locator('#tripcard').count(), 0); assert.equal(await h.page.locator('#amt').inputValue(), '840');
 });
+t('file: a dinner bill is Food, also after a ticket and after speaking, with its own name', { at: A, net: true }, async (h) => {
+  const cat = () => h.page.locator('[data-cat][aria-pressed=true]').first().getAttribute('data-cat');
+  await pick(h, 'flight'); await h.page.waitForSelector('#tripcard', { timeout: 20000 }); assert.equal(await cat(), 'travel');
+  await pick(h, 'dinner'); await h.page.waitForSelector('#whohad', { timeout: 20000 }); assert.equal(await cat(), 'food'); assert.doesNotMatch(await val(h.page, '#desc'), /flight/i);
+  await h.page.fill('#smart', 'split equally'); await h.tick(2600); assert.equal(await cat(), 'food');
+});
 t('file: a hotel screenshot is read by OCR', { at: A, net: true }, async (h) => { await pick(h, 'shot'); await checkHotel(h); });
+t('file: a phone screenshot, mostly empty and with rupee signs, gives the real prices', { at: A, net: true }, async (h) => {
+  const b64 = await h.page.evaluate(() => { const c = document.createElement('canvas'); c.width = 840; c.height = 1600; const g = c.getContext('2d'); g.fillStyle = '#fff'; g.fillRect(0, 0, 840, 1600); g.fillStyle = '#222'; g.font = '30px Helvetica, Arial'; [['The Beach Shack', ''], ['Veg Thali', '₹320'], ['Butter Naan', '₹120'], ['Gulab Jamun', '₹90'], ['Item total', '₹530'], ['Platform fee', '₹6'], ['Grand total', '₹536']].forEach(([a, b], i) => { g.textAlign = 'left'; g.fillText(a, 36, 70 + i * 52); g.textAlign = 'right'; g.fillText(b, 800, 70 + i * 52); }); return c.toDataURL('image/png').split(',')[1]; });
+  await h.page.locator('#file').setInputFiles({ name: 'shot.png', mimeType: 'image/png', buffer: Buffer.from(b64, 'base64') }); await h.page.waitForSelector('[data-iamt="2"]', { timeout: 30000 });
+  assert.equal(await val(h.page, '#amt'), '536'); assert.deepEqual(await h.page.locator('[data-iamt]').evaluateAll((l) => l.map((i) => i.value)), ['320', '120', '90']);
+});
 t('file: a scanned PDF without text is read by OCR', { at: A, net: true }, async (h) => { await pick(h, 'scanned'); await checkHotel(h); });
 // Storage on the phone is full: the browser takes the photo, then aborts the write without an error event.
 const full = (h, on) => h.page.evaluate((v) => {
@@ -665,7 +704,7 @@ t('file: a bill photo survives an edit, a failed replacement, and delete with un
   await open('#/'); await open('#/e/' + id); await billShown(h);
 });
 const goTo = async (h, to) => { await h.page.evaluate((x) => { location.hash = x; }, to); await h.tick(500); await h.page.waitForTimeout(200); };
-const saved = async (h) => { await h.page.locator('#save').click(); await h.page.waitForTimeout(400); await h.tick(1500); return theOne(h); };
+const saved = async (h) => { await h.page.locator('#save').click(); await h.page.locator('#save').waitFor({ state: 'detached', timeout: 15000 }); await h.page.waitForTimeout(400); await h.tick(1500); return theOne(h); };
 const inStore = (h) => h.page.evaluate(() => new Promise((ok) => { const r = indexedDB.open('hisaab', 1); r.onupgradeneeded = () => r.result.createObjectStore('receipts'); r.onsuccess = () => { const q = r.result.transaction('receipts').objectStore('receipts').getAllKeys(); q.onsuccess = () => { r.result.close(); ok(q.result); }; }; }));
 const scanned = async (h, which = 'dinner') => { await pick(h, which); await h.page.locator('#keepf').waitFor({ timeout: 30000 }); await h.page.waitForTimeout(1200); await h.tick(300); };
 t('file: with the tick off the expense is saved without the file', { at: A, net: true }, async (h) => {
@@ -838,6 +877,11 @@ for (const [state, group, adds] of [['deleted', { deleted: true }, 0], ['archive
   await h.tick(1500); assert.equal(Object.keys((await h.state()).expenses).length, 1 + adds);
   if (!adds) assert.doesNotMatch(await h.page.locator('body').innerText(), /repeat/i);
 });
+t('groups: a rename on a phone with a slow clock is still the latest', { at: '#/g/g1', group: { nameAt: Date.now() + 9e8 } }, async (h) => {
+  const was = (await h.state()).groups.g1.nameAt;
+  await h.page.locator('[data-act=groupMenu]').click(); await h.page.fill('#rn [name=n]', 'Goa 2027'); await h.page.locator('#rn button').click(); await h.tick(300);
+  const g = (await h.state()).groups.g1; assert.equal(g.name, 'Goa 2027'); assert.equal(g.nameAt, was + 1);
+});
 t('groups: removing the sample trip removes its people too, but not the ones you use', { at: '#/people' }, async (h) => {
   const people = async () => Object.values((await h.state()).people).filter((p) => !p.deleted).map((p) => p.name).sort().join();
   const before = await people();
@@ -859,6 +903,133 @@ t('groups: the sample trip on a new phone leaves nobody behind', { at: '#/people
 // A group packed into a link by one person, opened by another on their own phone.
 const T1 = 1700000100000;
 // Deepak owes ₹100 in Flat and $50 in Goa; `dollar` keeps only the $ one.
+const NOON = new Date().setHours(12, 0, 0, 0), budget = (from, to) => ({ at: '#/g/g1', group: { budget: 100000, start: NOON + from * DAY, end: NOON + to * DAY }, expenses: { e1: exp('e1', { me1: 40000 }, { me1: 20000, dee1: 20000 }) } });
+t('groups: on the last day the budget says last day, not trip over', budget(-3, 0), async (h) => {
+  const s = await h.page.locator('.budget').innerText(); assert.match(s, /last day/); assert.doesNotMatch(s, /trip over/);
+});
+t('groups: before the trip the budget does not call bookings a daily spend', budget(3, 7), async (h) => {
+  const s = await h.page.locator('.budget').innerText(); assert.match(s, /for 5 days/); assert.doesNotMatch(s, /so far/);
+});
+const ago = (id, days, paise, extra = {}) => ({ [id]: { ...exp(id, { me1: paise }, { me1: paise / 2, dee1: paise / 2 }), date: NOON - days * DAY, ...extra } });
+const card = (h, name) => h.page.locator('.stat-grid .card', { hasText: name }).innerText();
+t('insights: a trip that ended keeps its spend per day', { at: '#/g/g1/insights', expenses: { ...ago('a', 63, 200000), ...ago('b', 60, 200000) } }, async (h) => {
+  assert.match(await card(h, 'Per day'), /₹1,000/);
+});
+t('insights: a trip from last year still has its chart', { at: '#/g/g1/insights', expenses: ago('a', 400, 200000) }, async (h) => {
+  const s = await h.page.locator('#view').innerText(); assert.match(s, /6 months to/i); assert.match(await h.page.locator('.cols').innerText(), /2,000/); assert.match(await card(h, 'This month'), /₹0/);
+});
+t('insights: someone who left is still in Paid vs share', { at: '#/g/g1/insights', group: { removed: ['dee1'], members: ['me1', 'pri1'] }, expenses: ago('a', 0, 200000) }, async (h) => {
+  assert.match(await h.page.locator('#view').innerText(), /Deepak[\s\S]*share ₹1,000/);
+});
+t('insights: "This month" still knows the month before it', { at: '#/stats?r=month', expenses: { ...ago('a', 0, 200000), ...ago('b', new Date().getDate() + 2, 400000) } }, async (h) => {
+  const s = await card(h, 'This month'); assert.match(s, /₹1,000/); assert.match(s, /50% vs last/); assert.match(await h.page.locator('.cols').innerText(), /2,000/);
+});
+t('insights: 3 months counts from the first expense when that is later', { at: '#/stats?r=3m', expenses: { ...ago('a', 4, 200000), ...ago('b', 0, 300000) } }, async (h) => {
+  assert.match(await card(h, 'Per day'), /₹500/); if (process.env.SHOT) await h.page.screenshot({ path: process.env.SHOT, fullPage: true });
+});
+t('insights: groups in another currency are named, not left out silently', { at: '#/stats', group: { cur: '$' }, groups: { g2: { id: 'g2', name: 'Flat', members: ['me1', 'dee1'], createdAt: T0, simplify: true, hue: 90 } }, expenses: { ...ago('a', 0, 200000), ...ago('b', 0, 600000, { gid: 'g2' }) } }, async (h) => {
+  assert.match(await h.page.locator('#view').innerText(), /Groups in \$ are not in it/); assert.match(await card(h, 'Your share'), /₹3,000/);
+});
+const iOwe = (cur) => ({ at: '#/g/g1/balances', group: { cur }, upi: 1, expenses: { e1: exp('e1', { pri1: 10000 }, { me1: 5000, pri1: 5000 }) } });
+const withUpi = async (h) => { await h.page.evaluate(() => { const s = JSON.parse(localStorage['hisaab:v1']); s.people.pri1.upi = 'priya@upi'; localStorage['hisaab:v1'] = JSON.stringify(s); }); await h.page.reload(); await h.page.waitForSelector('[data-act=settle]'); return h.page.locator('a[href^="upi:"]').count(); };
+t('money: UPI is offered for a debt in rupees', iOwe('₹'), async (h) => assert.equal(await withUpi(h), 1));
+t('money: UPI is not offered for a debt in dollars', iOwe('$'), async (h) => assert.equal(await withUpi(h), 0));
+t('people: a reminder sent from the group counts as reminded', { at: '#/g/g1/balances', expenses: { e1: exp('e1', { me1: 10000 }, { me1: 5000, dee1: 5000 }) } }, async (h) => {
+  await h.page.evaluate(() => { navigator.share = async (x) => { window.sent = x.text; }; });
+  await h.page.locator('[data-act=remind]').click(); await h.tick(300);
+  assert.match(await h.page.evaluate(() => window.sent), /you owe me ₹50 for/); assert.ok((await h.state()).settings.reminded.dee1 > 0);
+});
+t('groups: names typed for a new group become separate people, and it says who before', { at: '#/groups' }, async (h) => {
+  await h.page.locator('#view [data-act=newGroup]').first().click(); await h.page.fill('#ng [name=n]', 'Diu');
+  await h.page.fill('#ng [name=add]', 'Amit Sneha Karan'); await h.page.locator('#ngn', { hasText: 'one person. Put commas' }).waitFor();
+  await h.page.fill('#ng [name=add]', 'me, Amit and Sneha'); await h.page.locator('#ngn', { hasText: 'Adds 2 people: Amit, Sneha' }).waitFor();
+  await h.page.click('#ng [type=submit]'); await h.tick(300);
+  const s = await h.state(), g = Object.values(s.groups).find((x) => x.name === 'Diu'); assert.deepEqual(g.members.map((id) => s.people[id].name), [s.people.me1.name, 'Amit', 'Sneha']);
+});
+t('people: "Amit & Sneha" on the People tab adds two', { at: M }, async (h) => {
+  await h.page.fill('#addm [name=n]', 'Amit & Sneha'); await h.page.click('#addm [type=submit]'); await h.tick(300);
+  const s = await h.state(); assert.deepEqual(s.groups.g1.members.slice(-2).map((id) => s.people[id].name), ['Amit', 'Sneha']);
+});
+const addSaying = async (h, text) => { await h.page.fill('#smart', text); await h.tick(2600); await h.page.click('#save'); await h.page.locator('.toast button', { hasText: 'Undo' }).click(); await h.tick(300); return h.state(); };
+t('add: Undo takes back the new person too', { at: '#/add?g=g1' }, async (h) => {
+  const s = await addSaying(h, 'dinner 900 with Zoya'), zoya = Object.values(s.people).find((p) => p.name === 'Zoya');
+  assert.equal(Object.values(s.expenses).filter((e) => !e.deleted).length, 0);
+  assert.ok(zoya.deleted, 'still in People'); assert.ok(s.groups.g1.removed.includes(zoya.id), 'still in the group');
+  await h.page.evaluate(() => { location.hash = '#/add?g=g1'; }); await h.page.waitForSelector('#smart'); await h.page.fill('#smart', 'dinner 900 with Zoya'); await h.tick(2600); await h.page.click('#save'); await h.tick(300);
+  const n = await h.state(), again = Object.values(n.people).find((p) => p.name === 'Zoya' && !p.deleted); assert.ok(n.groups.g1.members.includes(again.id) && !(n.groups.g1.removed || []).includes(again.id), 'added once more he is there');
+});
+t('add: Undo keeps people who were there before', { at: '#/add?g=g1' }, async (h) => {
+  const s = await addSaying(h, 'dinner 900 with Deepak'); assert.ok(!s.people.dee1.deleted && s.groups.g1.members.includes('dee1') && !(s.groups.g1.removed || []).includes('dee1'));
+});
+t('add: Undo of a monthly expense takes back the months it filled in', { at: '#/add?g=g1' }, async (h) => {
+  await h.page.fill('#smart', 'rent 900 every month'); await h.tick(2600);
+  if (!(await h.page.locator('#dt').isVisible())) await h.page.locator('details.more summary').click();
+  await h.page.locator('#dt').fill(new Date(Date.now() - 95 * DAY).toISOString().slice(0, 10));
+  await h.page.click('#save'); await h.tick(600); await h.page.waitForTimeout(200);
+  assert.ok(Object.values((await h.state()).expenses).length > 2);
+  await h.page.locator('.toast button', { hasText: 'Undo' }).click(); await h.tick(300);
+  assert.equal(Object.values((await h.state()).expenses).filter((e) => !e.deleted).length, 0);
+});
+t('edit: saving an expense that was deleted meanwhile brings it back and says so', { at: '#/e/e1/edit', expenses: { e1: exp('e1', { me1: 10000 }, { me1: 5000, dee1: 5000 }) } }, async (h) => {
+  await h.page.waitForSelector('#save'); await h.page.evaluate(async () => { const S = await import('/js/store.js'); S.softDelete('e1'); });
+  await h.page.click('#save'); await h.tick(300);
+  assert.ok(!(await h.state()).expenses.e1.deleted); assert.match(await h.page.locator('.toast').innerText(), /had been deleted/);
+});
+// Deepak is here twice: dee1 in Goa and dee2 in Diu.
+const twice = (at, more = {}) => ({ at, groups: { g2: { id: 'g2', name: 'Diu', members: ['me1', 'dee2'], createdAt: T0, simplify: true, hue: 90 } }, expenses: { a1: exp('a1', { me1: 10000 }, { me1: 5000, dee1: 5000 }), a2: { ...exp('a2', { me1: 6000 }, { me1: 3000, dee2: 3000 }), gid: 'g2' } }, ...more });
+const addDee2 = async (h, o = {}, at = '') => { await h.page.evaluate((x) => { const s = JSON.parse(localStorage['hisaab:v1']); s.people.dee2 = { ...s.people.dee1, id: 'dee2', phone: '9876543210', ...x }; localStorage['hisaab:v1'] = JSON.stringify(s); }, o); if (at) await h.page.evaluate((a) => { history.replaceState(null, '', a); }, at); await h.page.reload(); await h.page.waitForSelector('.hero, #smart'); };
+const heroText = (h) => h.page.locator('.hero').innerText();
+t('same person: one row and one total after saying yes, and back with Undo', twice('#/p/dee1'), async (h) => {
+  await addDee2(h); assert.match(await heroText(h), /₹50\b/); assert.match(await h.page.locator('#view').innerText(), /another Deepak in Diu/);
+  await h.page.getByRole('button', { name: 'Yes, same' }).click(); await h.tick(300); assert.match(await heroText(h), /₹80\b/);
+  const s = await h.state(); assert.deepEqual([s.expenses.a2.owed, s.groups.g2.members], [{ me1: 3000, dee2: 3000 }, ['me1', 'dee2']]); // the groups keep their ids
+  await h.page.evaluate(() => { location.hash = '#/people'; }); await h.page.waitForSelector('#view .prow'); assert.equal(await h.page.locator('#view .prow', { hasText: 'Deepak' }).count(), 1);
+  await h.page.locator('.toast button', { hasText: 'Undo' }).click(); await h.tick(300); assert.equal(await h.page.locator('#view .prow', { hasText: 'Deepak' }).count(), 2);
+});
+t('same person: settling in full pays each group to the id it knows', twice('#/p/dee1'), async (h) => {
+  await addDee2(h, { same: 'dee1' }, '#/p/dee2'); await h.page.locator('[data-act=settleAll]').click(); await h.page.locator('.sheet [data-ok]').click(); await h.tick(300);
+  const pays = Object.values((await h.state()).expenses).filter((e) => e.kind === 'settle').map((e) => [e.gid, Object.entries(e.paid)[0]]).sort();
+  assert.deepEqual(pays, [['g1', ['dee1', 5000]], ['g2', ['dee2', 3000]]]); assert.match(await heroText(h), /All square/);
+});
+t('same person: a payment follows the group picked', twice('#/p/dee1'), async (h) => {
+  await addDee2(h, { same: 'dee1' }); await h.page.locator('[data-act=payPerson]').click(); await h.page.selectOption('#pg', 'g2');
+  await h.page.fill('#sa', '30'); await h.page.locator('#ok').click(); await h.tick(300);
+  const [p] = Object.values((await h.state()).expenses).filter((e) => e.kind === 'settle'); assert.deepEqual([p.gid, p.paid, p.owed], ['g2', { dee2: 3000 }, { me1: 3000 }]);
+});
+t('same person: the mic hears the one in the group, without asking', twice('#/add?g=g2'), async (h) => {
+  await addDee2(h, { same: 'dee1' }); await h.page.waitForSelector('#smart'); await h.page.fill('#smart', 'cab 500 paid by Deepak'); await h.tick(2600); await h.page.click('#save'); await h.tick(300);
+  const s = await h.state(), c = Object.values(s.expenses).find((e) => e.amount === 50000); assert.deepEqual([c.paid, s.groups.g2.members], [{ dee2: 50000 }, ['me1', 'dee2']]);
+});
+t('same person: No is remembered, and two in one group are never asked about', twice('#/p/dee1'), async (h) => {
+  await addDee2(h); await h.page.getByRole('button', { name: 'No', exact: true }).click(); await h.tick(300); assert.doesNotMatch(await h.page.locator('#view').innerText(), /another Deepak/);
+  await h.page.evaluate(() => { const s = JSON.parse(localStorage['hisaab:v1']); delete s.people.dee1.notSame; s.groups.g1.members.push('dee2'); localStorage['hisaab:v1'] = JSON.stringify(s); }); await h.page.reload(); await h.page.waitForSelector('.hero'); assert.doesNotMatch(await h.page.locator('#view').innerText(), /another Deepak/);
+});
+t('same person: deleting takes both records away, and Undo brings both back', twice('#/p/dee1', { expenses: {} }), async (h) => {
+  await addDee2(h, { same: 'dee1' }); await h.page.locator('[data-act=editPerson]').first().click(); await h.page.locator('[data-del]').click(); await h.page.locator('.sheet [data-ok]').click(); await h.page.waitForSelector('#view .prow, #view .empty'); await h.tick(300);
+  assert.equal(await h.page.locator('#view .prow', { hasText: 'Deepak' }).count(), 0); assert.deepEqual((await h.state()).groups.g2.removed, ['dee2']);
+  await h.page.locator('.toast button', { hasText: 'Undo' }).click(); await h.tick(300); assert.equal(await h.page.locator('#view .prow', { hasText: 'Deepak' }).count(), 1);
+  const s = await h.state(); assert.deepEqual([s.groups.g2.removed, s.people.dee2.deleted, s.people.dee2.same], [[], false, 'dee1']);
+});
+t('same person: money open in the other group stops the delete', twice('#/p/dee1', { expenses: { a2: { ...exp('a2', { me1: 6000 }, { me1: 3000, dee2: 3000 }), gid: 'g2' } } }), async (h) => {
+  await addDee2(h, { same: 'dee1' }); await h.page.locator('[data-act=editPerson]').first().click(); await h.page.locator('[data-del]').click();
+  assert.match(await h.page.locator('.sheet').last().innerText(), /Settle up with Deepak first[\s\S]*₹30[\s\S]*Diu/);
+});
+t('same person: the edit page shows the number and UPI of either record, and can clear them', twice('#/p/dee1'), async (h) => {
+  await addDee2(h, { same: 'dee1', upi: 'dee@okaxis' }); const edit = async () => { await h.page.locator('[data-act=editPerson]').first().click(); await h.page.waitForSelector('#pf'); }, val = (n) => h.page.inputValue(`#pf [name=${n}]`), save = async () => { await h.page.locator('#pf [type=submit]').click(); await h.tick(300); };
+  await edit(); assert.deepEqual([await val('phone'), await val('upi')], ['9876543210', 'dee@okaxis']);
+  const was = (await h.state()).people; await h.page.fill('#pf [name=name]', 'Deepak K'); await save(); let p = (await h.state()).people;
+  assert.deepEqual([p.dee1.name, p.dee2], ['Deepak K', was.dee2]); // a new name leaves the other record alone
+  await edit(); await h.page.fill('#pf [name=phone]', ''); await h.page.fill('#pf [name=upi]', 'new@okaxis'); await save(); p = (await h.state()).people;
+  assert.deepEqual([p.dee1.phone, p.dee2.phone, p.dee1.upi, p.dee2.upi], ['', '', 'new@okaxis', 'new@okaxis']); assert.doesNotMatch(await heroText(h), /9876543210/);
+});
+t('same person: Pay via UPI in a group uses the UPI ID saved on the other record', twice('#/p/dee1', { expenses: { a1: exp('a1', { dee1: 10000 }, { me1: 5000, dee1: 5000 }) } }), async (h) => {
+  await addDee2(h, { same: 'dee1', upi: 'dee@okaxis' }, '#/p/dee1'); await h.page.evaluate(() => { location.hash = '#/g/g1/balances'; });
+  const link = h.page.locator('#view a[href^="upi:"]', { hasText: 'Pay via UPI' }); await link.waitFor(); assert.match(await link.getAttribute('href'), /pa=dee(@|%40)okaxis.*am=50(\.00)?\b/);
+});
+t('same person: Separate them brings two rows back', twice('#/p/dee1'), async (h) => {
+  await addDee2(h, { same: 'dee1' }); await h.page.getByRole('button', { name: 'Separate them' }).click(); await h.tick(300); assert.match(await heroText(h), /₹50\b/);
+  if (process.env.SHOT) { await h.page.evaluate(() => { const s = JSON.parse(localStorage['hisaab:v1']); delete s.people.dee1.notSame; localStorage['hisaab:v1'] = JSON.stringify(s); }); await h.page.reload(); await h.page.waitForSelector('.hero'); await h.page.waitForTimeout(900); await h.page.screenshot({ path: process.env.SHOT }); }
+});
 const twoCur = (dollar) => ({ group: { cur: '$' }, groups: { g2: { id: 'g2', name: 'Flat', members: ['me1', 'dee1'], createdAt: T0, simplify: true, hue: 90 } }, expenses: { e1: exp('e1', { me1: 10000 }, { me1: 5000, dee1: 5000 }), ...(dollar ? {} : { e2: { ...exp('e2', { me1: 20000 }, { me1: 10000, dee1: 10000 }), gid: 'g2' } }) } });
 t('money: a person who owes in two currencies, each amount keeps its own', { at: '#/p/dee1', ...twoCur() }, async (h) => {
   const hero = await h.page.locator('.hero').innerText(); assert.match(hero, /₹100/); assert.match(hero, /\$\s?50/);
@@ -905,16 +1076,115 @@ t('link: two people with one name stay two people', { at: '#/people', bare: true
   await h.page.locator('#who').getByRole('button', { name: 'Rahul' }).first().click(); await h.tick(300); await h.page.locator('#imp').click(); await h.tick(600);
   const { s, g } = await got(h), e = Object.values(s.expenses)[0]; assert.equal(new Set(g.members).size, 4); assert.equal(Object.values(e.owed).reduce((a, b) => a + b, 0), 30000);
 });
+const trip = (names) => ({ id: 'gx', name: 'Diu', nameAt: 1, members: names.map((_, i) => 'r' + i), people: Object.fromEntries(names.map((name, i) => ['r' + i, { id: 'r' + i, name, updatedAt: 1 }])), expenses: { x1: { ...exp('x1', { r0: 9000 }, { r0: 4500, r1: 4500 }), gid: undefined, by: 'r0' } }, comments: {} });
+const joins = (names, o = {}) => ({ at: `#/join/gx~${'k'.repeat(24)}`, live: true, ready: '#join', remote: trip(names), ...o });
+const inDiu = async (h) => { const s = await h.state(); return { me: s.me, names: s.groups.gx.members.map((id) => s.people[id].name).sort(), owe: s.expenses.x1.owed[s.me] }; };
+t('join: typing a name that is in the list asks if that is you, yes', joins(['Namit', 'Rahul'], { newPhone: true }), async (h) => {
+  await h.page.fill('#myname', 'rahul'); await h.page.click('#join'); await h.page.locator('.sheet [data-ok]').click(); await h.page.waitForSelector('#nav a');
+  const r = await inDiu(h); assert.deepEqual([r.names, r.owe], [['Namit', 'Rahul'], 4500]);
+});
+t('join: typing a name that is in the list asks if that is you, no', joins(['Namit', 'Rahul'], { newPhone: true }), async (h) => {
+  await h.page.fill('#myname', 'Rahul'); await h.page.click('#join'); await h.page.locator('.sheet [data-x]').click(); await h.page.waitForSelector('#nav a');
+  const r = await inDiu(h); assert.deepEqual([r.names, r.owe], [['Namit', 'Rahul', 'Rahul'], undefined]);
+});
+t('join: "Namit Jain" is offered as the Namit in the list', joins(['Rahul', 'Namit'], { bare: true, meName: 'Namit Jain' }), async (h) => {
+  assert.match(await h.page.locator('#who [aria-pressed=true]').innerText(), /Namit$/); await h.page.click('#join'); await h.page.waitForSelector('#nav a');
+  const r = await inDiu(h); assert.deepEqual([r.names.length, r.owe], [2, 4500]);
+});
+t('join: two people with one name can be told apart', joins(['Rahul', 'Rahul', 'Priya'], { newPhone: true }), async (h) => {
+  const s = await h.page.locator('#who').innerText(); assert.match(s, /paid ₹90/); assert.match(s, /paid nothing yet/);
+});
 t('link: on a new phone, and for someone who is not in the list', { at: '#/people', newPhone: true, ready: '#view' }, async (h) => {
   await h.page.evaluate((c) => { location.hash = '#/import/' + c; }, await linkOf(tripFrom)); await h.page.waitForSelector('#imp'); await h.tick(400);
   assert.equal(await h.page.locator('#who [aria-pressed=true]').count(), 0); await h.page.locator('#imp').click(); await h.tick(400); assert.equal(Object.keys((await h.state()).groups).length, 0);
   await h.page.locator('#myname').fill('Zoya'); await h.page.locator('#imp').click(); await h.tick(600);
   const { s, owes } = await got(h); assert.equal(s.people[s.me].name, 'Zoya'); assert.equal(owes(s.me), 0); assert.equal(Object.keys(s.people).length, 5);
 });
+for (const [btn, n, owe] of [['ok', 4, 10000], ['x', 5, 0]]) t(`link: a typed name that is in the list asks if that is you, ${btn === 'ok' ? 'yes' : 'no'}`, { at: '#/people', newPhone: true, ready: '#view' }, async (h) => {
+  await h.page.evaluate((c) => { location.hash = '#/import/' + c; }, await linkOf(tripFrom)); await h.page.waitForSelector('#imp'); await h.tick(400);
+  await h.page.locator('#myname').fill('rahul'); await h.page.locator('#imp').click(); await h.page.locator(`.sheet [data-${btn}]`).click(); await h.tick(900);
+  const { s, owes } = await got(h); assert.equal(Object.keys(s.people).length, n); assert.equal(Math.abs(s.expenses[Object.keys(s.expenses)[0]].owed[s.me] || 0), owe);
+});
 t('link: someone with a name already here, not in the list', { at: '#/people', bare: true, meName: 'Kavya' }, async (h) => {
   await h.page.evaluate((c) => { location.hash = '#/import/' + c; }, await linkOf(tripFrom)); await h.page.waitForSelector('#imp'); await h.tick(400);
   await h.page.getByRole('button', { name: 'Not in the list' }).click(); await h.tick(300); await h.page.locator('#imp').click(); await h.tick(600);
   const { s, owes } = await got(h); assert.equal(owes(s.me), 0); assert.equal(Object.keys(s.people).length, 5);
+});
+t('settings: a new currency leaves a group with expenses in its own, and can change it too if asked', { at: '#/settings', groups: { g2: { id: 'g2', name: 'Diu', members: ['me1', 'dee1'], createdAt: T0, hue: 90 } }, expenses: { e1: exp('e1', { me1: 50000 }, { rah1: 50000 }) } }, async (h) => {
+  const curs = async () => { const g = (await h.state()).groups; return [g.g1.cur, g.g2.cur]; }, look = async () => { await h.page.evaluate(() => { location.hash = '#/g/g1'; }); await h.page.waitForSelector('#view a[href="#/e/e1"]'); return h.page.locator('#view').innerText(); };
+  await h.page.selectOption('#cur', '$'); await h.tick(300); assert.deepEqual(await curs(), ['₹', '$']); // Diu has no expenses yet
+  assert.match(await h.page.locator('.toast').innerText(), /Goa stays in ₹/); assert.match(await look(), /₹500/);
+  await h.page.locator('.toast button', { hasText: 'there too' }).click(); await h.tick(300); assert.deepEqual(await curs(), ['$', '$']); assert.match(await look(), /\$500/);
+});
+t('backup: the file never holds the Google sign-in, and a restore keeps this phone\'s own', { at: '#/settings', settings: { account: { session: 'mine', email: 'a@b.c', rev: 7 } }, expenses: { e1: exp('e1', { me1: 9000 }, { me1: 9000 }) } }, async (h) => {
+  const [dl] = await Promise.all([h.page.waitForEvent('download'), h.page.locator('[data-act=export]').click()]), text = readFileSync(await dl.path(), 'utf8');
+  assert.doesNotMatch(text, /mine|a@b\.c/);
+  const old = JSON.parse(text); old.settings.account = { session: 'other', email: 'x@y.z', rev: 3 }; // a file from before this rule
+  await h.page.locator('#restore').setInputFiles({ name: 'b.json', mimeType: 'application/json', buffer: Buffer.from(JSON.stringify(old)) }); await h.page.locator('.sheet [data-ok]').click(); await h.page.waitForSelector('text=Restored');
+  const a = (await h.state()).settings.account; assert.deepEqual([a.session, a.rev], ['mine', 0]);
+});
+t('settings: sharing a group sends its currency, so a friend with another symbol sees the right one', { at: '#/g/g1', expenses: { e1: exp('e1', { me1: 50000 }, { rah1: 50000 }) } }, async (h) => {
+  const sent = []; await h.page.route((u) => u.href.includes('workers.dev/g/'), (r) => { sent.push(r.request().postData() || ''); return r.fulfill({ status: 500, body: '{}' }); });
+  await h.page.locator('[data-act=shareGroup]').first().click(); await h.page.locator('[data-s=live]').click(); for (let i = 0; i < 20 && !sent.some(Boolean); i++) await h.page.waitForTimeout(100);
+  assert.match(sent.join(), /"cur":"₹"/);
+});
+t('category: one picked by hand is used for that name the next time', { at: '#/add?g=g1' }, async (h) => {
+  const add = async (text, pick) => { await h.page.waitForSelector('#smart'); await h.page.fill('#smart', text); await h.tick(2600); if (pick) { await h.page.evaluate(() => { const d = document.querySelector('details.more'); if (d) d.open = true; }); await h.page.locator(`[data-cat=${pick}]`).click(); } await h.page.click('#save'); await h.tick(500); await h.page.evaluate(() => { location.hash = '#/add?g=g1'; }); };
+  await add('Zumbo night 500', 'fun'); await add('zumbo night 700'); await add('Lunch 300');
+  const c = Object.values((await h.state()).expenses).map((e) => `${e.amount / 100} ${e.category}`).sort(); assert.deepEqual(c.filter((x) => /^(300|500|700) /.test(x)), ['300 food', '500 fun', '700 fun']);
+});
+t('category: a name typed in the form gets one too, and a picked one stays', { at: '#/add?g=g1' }, async (h) => {
+  const on = () => h.page.locator('[data-cat][aria-pressed=true]').first().getAttribute('data-cat');
+  await h.page.waitForSelector('#desc'); await h.page.fill('#desc', 'Dinner'); assert.equal(await on(), 'food');
+  await h.page.evaluate(() => { const d = document.querySelector('details.more'); if (d) d.open = true; }); await h.page.locator('[data-cat=fun]').click(); await h.page.fill('#desc', 'Petrol'); assert.equal(await on(), 'fun');
+});
+t('groups: the lists show each group\'s balance, in its own currency', { at: '#/groups', group: { cur: '₹' }, groups: { g2: { id: 'g2', name: 'Bali', cur: '$', members: ['me1', 'dee1'], createdAt: T0, simplify: true, hue: 90 } }, expenses: { a1: exp('a1', { me1: 9000 }, { me1: 3000, dee1: 6000 }), a2: { ...exp('a2', { dee1: 8000 }, { me1: 4000, dee1: 4000 }), gid: 'g2' }, a3: { ...exp('a3', { me1: 700 }, { dee1: 700 }), deleted: true } } }, async (h) => {
+  const row = async (n) => (await h.page.locator('#view a.row', { hasText: n }).first().innerText()).replace(/\s+/g, ' ');
+  for (const at of ['#/groups', '#/']) {
+    await h.page.evaluate((x) => { location.hash = x; }, at); await h.page.locator('#view a.row', { hasText: 'Bali' }).first().waitFor(); await h.tick(300);
+    assert.match(await row('Goa'), /get ?₹60\b/i, at); assert.match(await row('Bali'), /owe ?\$40\b/i, at);
+  }
+});
+t('money: an amount said in dollars in a rupee group is pointed out until it is typed by hand', { at: '#/add?g=g1' }, async (h) => {
+  const say = async (x) => { await h.page.fill('#smart', x); await h.tick(2600); return (await h.page.locator('#pv').innerText()).replace(/\s+/g, ' '); };
+  assert.match(await say('dinner 50 dollars'), /said dollars, but this group is in ₹/); assert.equal(await h.page.locator('#desc').inputValue(), 'Dinner');
+  assert.doesNotMatch(await say('dinner 50 rupees'), /this group is in/);
+  assert.match(await say('dinner 50 dollars'), /this group is in ₹/); await h.page.fill('#amt', '4200'); await h.tick(300);
+  await h.page.fill('#smart', 'dinner 50 dollars paid by Rahul'); await h.tick(2600); assert.doesNotMatch(await h.page.locator('#pv').innerText(), /this group is in/);
+});
+t('loan: an unclear one asks who owes whom, a clear one does not', { at: '#/add?g=g1' }, async (h) => {
+  const say = async (x) => { await h.page.fill('#smart', x); await h.tick(2600); return (await h.page.locator('#pv').innerText()).replace(/\s+/g, ' '); };
+  assert.match(await say('Rahul 500 udhaar'), /Is this a loan\? Check who gave the money and who owes it below/);
+  assert.doesNotMatch(await say('Rahul ko 500 udhaar diye'), /Is this a loan/); assert.doesNotMatch(await say('dinner 500 paid by Rahul'), /Is this a loan/);
+});
+t('payer: a name said last asks whether they paid, and one tap makes them the payer', { at: '#/add?g=g1' }, async (h) => {
+  const say = async (x) => { await h.page.fill('#smart', x); await h.tick(2600); return (await h.page.locator('#pv').innerText()).replace(/\s+/g, ' '); };
+  assert.doesNotMatch(await say('chai 60 with Rahul'), /Did Rahul pay/); assert.match(await say('chai 60 Rahul'), /Did Rahul pay\?/);
+  await h.page.locator('[data-act=theyPaid]').click(); await h.tick(2600);
+  const now = (await h.page.locator('#pv').innerText()).replace(/\s+/g, ' '); assert.match(now, /Paid by Rahul/i); assert.doesNotMatch(now, /Did Rahul pay/); assert.equal(await h.page.locator('#smart').inputValue(), 'chai 60 paid by Rahul');
+});
+t('mic: a name said last asks who paid, and "Rahul paid" answers it', { at: '#/add?g=g1' }, async (h) => {
+  const pills = async () => (await h.page.locator('#lvp').innerText()).replace(/\s+/g, ' ');
+  await h.mic(); await h.say([['chai 60 Rahul', false]]); await h.page.waitForTimeout(100); assert.match(await pills(), /Did Rahul pay\? Say “Rahul paid”/);
+  await h.say([['chai 60 Rahul Rahul paid', false]]); await h.page.waitForTimeout(100); assert.match(await pills(), /Paid by Rahul/i); assert.doesNotMatch(await pills(), /Did Rahul pay/);
+});
+t('mic: an unclear loan is pointed out while the mic is open', { at: '#/add?g=g1' }, async (h) => {
+  await h.mic(); await h.say([['Rahul 500 udhaar', false]]); await h.page.waitForTimeout(100);
+  const pills = async () => (await h.page.locator('#lvp').innerText()).replace(/\s+/g, ' '); assert.match(await pills(), /Is this a loan\?/);
+  await h.say([['Rahul ko 500 udhaar diye', false]]); await h.page.waitForTimeout(100); assert.doesNotMatch(await pills(), /Is this a loan/);
+});
+t('money: the split-by-amount button shows the sign of the group', { at: '#/add?g=g1', group: { cur: '$' } }, async (h) => {
+  await h.page.waitForSelector('#desc'); const text = await h.page.locator('#view').innerText(); assert.match(text, /Equal\s+\$\s+%/); assert.doesNotMatch(text, /₹/);
+});
+t('sheet: a box tapped as soon as the sheet opens keeps the focus', { at: '#/p/dee1' }, async (h) => {
+  const open = (tap) => h.page.evaluate(async (n) => { document.querySelector('[data-act=editPerson]').click(); if (n) document.querySelector(`#pf [name=${n}]`).focus(); await new Promise((ok) => setTimeout(ok, 200)); return document.activeElement.name; }, tap);
+  assert.equal(await open('phone'), 'phone');
+  await h.page.reload(); await h.page.waitForSelector('[data-act=editPerson]'); assert.equal(await open(), 'name');
+});
+t('mic: dollars said in a rupee group are pointed out while the mic is open', { at: '#/add?g=g1' }, async (h) => {
+  await h.mic(); await h.say([['dinner fifty dollars', false]]); await h.page.waitForTimeout(100);
+  const pills = async () => (await h.page.locator('#lvp').innerText()).replace(/\s+/g, ' '); assert.match(await pills(), /said dollars, but this group is in ₹/);
+  await h.say([['dinner fifty rupees', false]]); await h.page.waitForTimeout(100); assert.doesNotMatch(await pills(), /this group is in/);
 });
 t('settings: dirhams are saved as the app knows them', { at: '#/settings' }, async (h) => {
   await h.page.locator('#cur').selectOption({ label: 'AED' }); await h.tick(300); assert.equal((await h.state()).settings.cur, 'AED ');
@@ -1016,6 +1286,22 @@ t('report: someone removed from the group is still in the table, so the columns 
   await h.page.evaluate(() => { location.hash = '#/g/g1/report'; }); await h.page.waitForSelector('#view table'); await h.tick(300);
   const text = await h.page.locator('#view table').first().innerText(); assert.match(text, /Deepak/); assert.match(text, /\$200/); assert.match(text, /\$300/);
 });
+t('report: real dates, my own name, and who got a payment, as friends read it later', { groups: { g1: { id: 'g1', name: 'गोवा', members: ['me1', 'dee1'], createdAt: T0, simplify: true, hue: 20 } }, expenses: { a1: exp('a1', { me1: 10000 }, { me1: 5000, dee1: 5000 }), p1: { ...exp('p1', { dee1: 2000 }, { me1: 2000 }), kind: 'settle', desc: 'Settlement' } } }, async (h) => {
+  await h.page.evaluate(() => { const s = JSON.parse(localStorage['hisaab:v1']); s.expenses.a1.date = s.expenses.p1.date = Date.now(); localStorage['hisaab:v1'] = JSON.stringify(s); location.hash = '#/g/g1/report'; }); await h.page.reload(); await h.page.waitForSelector('#view table');
+  const text = await h.page.locator('#view').innerText(), day = await h.page.evaluate(() => new Date().getDate() + ' ' + ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'][new Date().getMonth()]);
+  assert.doesNotMatch(text, /\b(Today|You)\b/); assert.ok(text.includes(`${day} to ${day}`)); assert.match(text, /Settlement\s+to Namit\s+Deepak/);
+  await h.page.setViewportSize({ width: 375, height: 800 }); assert.ok(await h.page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+});
+t('balance picture: both names of a payment, everyone, and no text over another', { at: '#/g/g1' }, async (h) => {
+  const said = await h.page.evaluate(async () => {
+    const out = [], P = CanvasRenderingContext2D.prototype, real = P.fillText; P.fillText = function (s, x, y) { const w = this.measureText(s).width; out.push({ s, y, l: this.textAlign === 'right' ? x - w : this.textAlign === 'center' ? x - w / 2 : x, r: this.textAlign === 'right' ? x : x + w, h: this.canvas.height }); return real.apply(this, arguments); };
+    const long = 'Deepak Venkataraghavan Subramaniam', n = [long, ...Array.from({ length: 11 }, (_, i) => 'Friend ' + i)];
+    await (await import('/js/card.js')).balanceCard({ title: 'Goa', subtitle: '', total: '₹1', rows: n.slice(1).map((x) => ({ from: long, to: x, amount: '₹12,34,567.10' })), people: n.map((name) => ({ name, net: '-₹12,34,567.10', sign: -1 })), footer: 'x' });
+    P.fillText = real; return out;
+  });
+  for (let i = 0; i < 11; i++) { assert.ok(said.some((t) => t.s.includes('→') && t.s.endsWith(`Friend ${i}`)), `payment to ${i}`); assert.ok(said.some((t) => t.s === `Friend ${i}`), `balance of ${i}`); }
+  for (const a of said) { assert.ok(a.y < a.h); for (const b of said) if (a !== b && Math.abs(a.y - b.y) < 20) assert.ok(a.r <= b.l || b.r <= a.l, `${a.s} over ${b.s}`); }
+});
 // Two windows of the app over the same storage. `store` is the app's own store module, as its screens use it.
 const second = async (h, at = '#/g/g1') => { const p = await h.page.context().newPage(); p.setDefaultTimeout(5000); await p.goto(base + at); await p.waitForSelector('#nav a'); return p; };
 const put = (page, id, extra = {}) => page.evaluate(async ([i, x]) => { const S = await import('/js/store.js'); S.upsertExpense({ id: i, gid: 'g1', kind: 'expense', desc: i, amount: 1000, date: 1700000000000, category: 'food', paid: { me1: 1000 }, owed: { dee1: 1000 }, split: { mode: 'exact', parts: { dee1: 1000 } }, ...x }); }, [id, extra]);
@@ -1024,7 +1310,14 @@ const wait = (h, ms = 400) => h.page.waitForTimeout(ms).then(() => h.tick(ms));
 t('windows: expenses added in two windows at the same moment are both kept', { at: '#/g/g1' }, async (h) => {
   const p2 = await second(h); await Promise.all([put(h.page, 'one'), put(p2, 'two')]); await wait(h);
   await p2.waitForTimeout(400); assert.equal(await names(h.page), 'one,two');
-  for (const p of [h.page, p2]) assert.match(await p.locator('#view').innerText(), /one[^]*two|two[^]*one/);
+  for (const p of [h.page, p2]) await p.waitForFunction(() => /one[^]*two|two[^]*one/.test(document.querySelector('#view').innerText), null, { polling: 100 });
+});
+for (const first of [false, true]) t(`windows: a write that never saw my last expense does not take it away${first ? ', on the first write too' : ''}`, { at: '#/g/g1' }, async (h) => {
+  if (!first) { await put(h.page, 'zero'); await wait(h); }
+  // The other window read the store before "one" was in it, and writes after.
+  await h.page.evaluate(() => { window.before = localStorage.getItem('hisaab:v1'); }); await put(h.page, 'one'); await wait(h);
+  await h.page.evaluate(() => { const s = JSON.parse(window.before); s.expenses.two = { ...JSON.parse(localStorage.getItem('hisaab:v1')).expenses.one, id: 'two', desc: 'two' }; s.w = { id: 'other', on: s.w?.id }; const newValue = JSON.stringify(s); localStorage.setItem('hisaab:v1', newValue); dispatchEvent(new StorageEvent('storage', { key: 'hisaab:v1', newValue })); });
+  await wait(h); assert.equal(await names(h.page), first ? 'one,two' : 'one,two,zero');
 });
 t('windows: one that slept through a change does not undo it', { at: '#/g/g1', expenses: { old: { ...exp('old', { me1: 500 }, { dee1: 500 }), desc: 'old' } } }, async (h) => {
   // A page kept in memory by the browser hears nothing.

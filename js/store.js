@@ -14,10 +14,17 @@ export const uid = () => {
 const empty = () => ({ v: 1, me: null, people: {}, groups: {}, expenses: {}, comments: {}, history: {}, settings: { theme: 'system', cur: '₹' }, lastGroup: null });
 
 let seen = null; // the stored text this window last read or wrote
+// Every write has an id and names the write it was built on (`w`), so a record another window never
+// saw is not taken for one it deleted. `past` holds the last few texts, to find the common start.
+let past = [], wid;
+const know = (text, id) => { seen = text; wid = id; past = [...past.slice(-3), { id, text }]; };
+const packed = (s) => { const id = uid(); return [JSON.stringify({ ...s, w: { id, on: wid } }), id]; };
 function load() {
   try {
     seen = localStorage.getItem(KEY);
     const s = JSON.parse(seen);
+    know(seen, s?.w?.id);
+    delete s?.w;
     if (s && s.v === 1) return { ...empty(), ...s, settings: { ...empty().settings, ...s.settings } };
   } catch {}
   return empty();
@@ -35,7 +42,7 @@ export function flush() {
   clearTimeout(t);
   t = null;
   const news = catchUp();
-  try { const text = JSON.stringify(state); localStorage.setItem(KEY, text); seen = text; }
+  try { const [text, id] = packed(state); localStorage.setItem(KEY, text); know(text, id); }
   catch { full = true; return listeners.forEach((f) => f('quota')); }
   if (full) { full = false; listeners.forEach((f) => f('fits')); }
   if (news) listeners.forEach((f) => f('external'));
@@ -44,35 +51,41 @@ export function flush() {
 function catchUp() {
   let raw, theirs;
   try { raw = localStorage.getItem(KEY); if (raw === seen || !raw) return false; theirs = JSON.parse(raw); } catch { return false; }
-  absorb(state, JSON.parse(seen || 'null'), { ...empty(), ...theirs });
-  seen = raw;
+  const { w = {}, ...rest } = theirs, from = (id) => past.find((p) => p.id === id)?.text;
+  const base = (w.id && (from(w.id) || from(w.on))) || seen, // a store never written with an id has none, on both sides
+    missed = base !== seen;
+  absorb(state, JSON.parse(base || 'null'), { ...empty(), ...rest });
+  know(raw, w.id);
+  if (missed) { clearTimeout(t); t = setTimeout(flush, 120); } // what they never saw goes back into the store
   return true;
 }
 /** Remove everything. Nothing in memory may be written back when the page closes. */
-export function erase() { clearTimeout(t); removeEventListener('pagehide', flush); localStorage.removeItem(KEY); state = empty(); seen = null; }
+export function erase() { clearTimeout(t); removeEventListener('pagehide', flush); localStorage.removeItem(KEY); state = empty(); seen = null; past = []; }
 export const onChange = (f) => listeners.add(f);
 addEventListener('storage', (e) => { if (e.key !== KEY) return; if (!e.newValue) { clearTimeout(t); state = load(); } else if (!catchUp()) return; listeners.forEach((f) => f('external')); });
 addEventListener('pagehide', flush);
 
 // Push settings belong to this phone, never to a backup made on another one.
 // False when it does not fit: then nothing changes.
-export function replaceState(s) { const { push, pushAt, pushKey } = state.settings || {}, next = { ...empty(), ...s, settings: { ...empty().settings, ...(s.settings || {}), push, pushAt, pushKey } }; try { const text = JSON.stringify(next); localStorage.setItem(KEY, text); seen = text; } catch { return false; } state = next; flush(); listeners.forEach((f) => f()); return true; }
+export function replaceState(s) { const { push, pushAt, pushKey } = state.settings || {}, next = { ...empty(), ...s, settings: { ...empty().settings, ...(s.settings || {}), push, pushAt, pushKey } }; try { const [text, id] = packed(next); localStorage.setItem(KEY, text); know(text, id); } catch { return false; } state = next; flush(); listeners.forEach((f) => f()); return true; }
 
 // ---------- people ----------
 export function addPerson(name, extra = {}) {
   name = String(name).trim().slice(0, 40);
-  const existing = Object.values(state.people).find((p) => p.name.toLowerCase() === name.toLowerCase() && !p.deleted);
+  const named = Object.values(state.people).filter((p) => p.name.toLowerCase() === name.toLowerCase() && !p.deleted), existing = named.find((p) => !p.same) || named[0];
   if (existing) return existing.id;
   const id = uid();
   state.people[id] = { id, name, phone: '', upi: '', createdAt: Date.now(), ...extra };
   save();
   return id;
 }
+/** Change what only you know about a person (number, marks). It has its own time, apart from the name a group shares. */
+export const own = (id, data) => { const p = state.people[id]; Object.assign(p, data, { ownAt: Math.max(Date.now(), (p.ownAt || 0) + 1) }); };
 export const person = (id) => state.people[id] || { id, name: 'Unknown', missing: true };
 export const pname = (id, you = true) => (id === state.me && you ? 'You' : person(id).name);
 /** First name; two words when somebody else has the same first name. */
-export function firstName(id) {
-  if (id === state.me) return 'You';
+export function firstName(id, you = true) {
+  if (id === state.me && you) return 'You';
   const w = person(id).name.split(' '), f = w[0];
   const shared = w.length > 1 && Object.values(state.people).some((p) => p.id !== id && !p.deleted && p.name.startsWith(f) && (p.name.length === f.length || p.name[f.length] === ' '));
   return shared ? w.slice(0, 2).join(' ') : f;
@@ -81,7 +94,7 @@ export function firstName(id) {
 // ---------- groups ----------
 export function addGroup(name, memberIds = []) {
   const id = uid();
-  state.groups[id] = { id, name: String(name).trim().slice(0, 50) || 'Group', members: [...new Set([state.me, ...memberIds])], createdAt: Date.now(), simplify: true, hue: Math.floor(Math.random() * 360) };
+  state.groups[id] = { id, name: String(name).trim().slice(0, 50) || 'Group', members: [...new Set([state.me, ...memberIds])], createdAt: Date.now(), simplify: true, cur: state.settings.cur || '₹', hue: Math.floor(Math.random() * 360) };
   state.lastGroup = id;
   save();
   return id;
@@ -89,8 +102,11 @@ export function addGroup(name, memberIds = []) {
 // Removal is a list that travels with the group settings: a live group merges members from every
 // phone, so dropping an id from `members` alone would bring the person back on the next sync.
 const touch = (g) => { g.updatedAt = Date.now(); };
+/** Call after changing a group's currency, budget, dates, weights or files. */
+export const settingsChanged = (g) => { g.metaAt = g.setAt = Math.max(Date.now(), (g.metaAt || 0) + 1); };
 export function removeMember(gid, id) {
   const g = state.groups[gid];
+  g.setAt ??= g.metaAt || 0; // this changes who is in the group, not its settings
   g.removed = [...new Set([...(g.removed || []), id])];
   g.metaAt = Math.max(Date.now(), (g.metaAt || 0) + 1);
   (g.gone ||= {})[id] = g.metaAt;
@@ -102,7 +118,7 @@ export function addMember(gid, id) {
   const gone = (g.removed || []).includes(id);
   if (!gone && g.members.includes(id)) return;
   if (!g.members.includes(id)) g.members.push(id);
-  if (gone) { g.removed = g.removed.filter((x) => x !== id); g.metaAt = Math.max(Date.now(), (g.metaAt || 0) + 1); (g.gone ||= {})[id] = -g.metaAt; }
+  if (gone) { g.setAt ??= g.metaAt || 0; g.removed = g.removed.filter((x) => x !== id); g.metaAt = Math.max(Date.now(), (g.metaAt || 0) + 1); (g.gone ||= {})[id] = -g.metaAt; }
   touch(g);
   save();
 }

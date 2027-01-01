@@ -32,8 +32,9 @@ export function allDates(text, now = Date.now()) {
 
 const AMT = /(?:₹|rs\.?|inr)?\s*(\d[\d,]*(?:\.\d{1,2})?)(?![\d%:/-])/gi;
 const LABELS = [
-  /grand\s*total|total\s*(?:amount\s*)?(?:paid|payable)|(?:you|amount)\s*paid|net\s*(?:payable|amount)|total\s*(?:booking\s*)?(?:amount|price|cost)|total\s*(?:air)?\s*fare|amount\s*payable|to\s*pay/i,
+  /grand\s*total|amount\s*to\s*be\s*paid|total\s*(?:amount\s*)?(?:paid|payable)|(?:you|amount)\s*paid|net\s*(?:payable|amount)|total\s*(?:booking\s*)?(?:amount|price|cost)|total\s*(?:air)?\s*fare|amount\s*payable|to\s*pay/i,
   /\btotal\b(?!\s*(?:tax|gst|nights?|rooms?|guests?|passengers?|discount|savings?))/i,
+  /\bprice\b|\bpay\s*at\b/i,
 ];
 /** The amount to pay, in paise: strongest label first, then the largest under that label. */
 export function findTotal(text) {
@@ -90,7 +91,9 @@ function readFlight(text, now) {
   if (new Set(codes).size < 2 || (!nos.length && !/\bPNR\b|boarding\s*pass|e-?ticket|air\s*fare|airlines?\b/i.test(text))) return null;
   const booked = bookedOn(text, now);
   const days = [...new Set(allDates(text, now).map((d) => d.t))].filter((t) => t !== booked);
-  const times = [...text.matchAll(/\b([01]?\d|2[0-3]):([0-5]\d)(?::\d\d)?\s*(am|pm)?/gi)].map((m) => [(+m[1] % 12) + (/pm/i.test(m[3] || '') ? 12 : m[3] ? 0 : +m[1] >= 12 ? 12 : 0), +m[2]]);
+  const all = clocks(text), times = all.filter((c) => !c.early).map((c) => c.t);
+  // "LKO 08:10 ... BOM 10:25": times printed beside the airports tell more than their distance from the flight number.
+  const beside = [...text.matchAll(/\b([A-Z]{3})\b(?:[^\S\n]*\([^)\n]*\))?[^\S\n]{1,4}(?=(?:[01]?\d|2[0-3]):[0-5]\d)/g)].filter((m) => AIRPORTS[m[1]]).map((m) => ({ code: m[1], at: m.index, t: all.find((c) => c.at >= m.index)?.t }));
   const [a, b] = codes;
   const legs = [{ from: a, to: b }];
   // Second leg: back home, or a connection onwards.
@@ -98,8 +101,10 @@ function readFlight(text, now) {
   legs.forEach((l, i) => {
     l.no = nos[i]?.no || '';
     const near = allDates(text, now).filter((d) => d.t !== booked && nos[i]).sort((x, y) => Math.abs(x.at - nos[i].at) - Math.abs(y.at - nos[i].at))[0];
-    const day = legs.length === 1 ? days[0] : near?.t ?? days[i] ?? days[0];
-    const tm = nos[i] ? timeNear(text, nos[i].at, nos[i + 1]?.at) || times[i * 2] : times[0];
+    const line = nos[i] && text.slice(text.lastIndexOf('\n', nos[i].at) + 1).split('\n')[0], onLine = line && allDates(line, now)[0]?.t;
+    const day = legs.length === 1 ? days[0] : onLine ?? (days.length === legs.length ? days[i] : null) ?? near?.t ?? days[i] ?? days[0];
+    const own = beside.length === legs.length * 2 && beside[i * 2].code === l.from && beside[i * 2 + 1].code === l.to ? beside[i * 2].t : null;
+    const tm = own || (nos[i] ? timeNear(text, nos[i].at, nos[i + 1]?.at) || times[i * 2] : times[0]);
     l.dep = day ? new Date(day).setHours(tm ? tm[0] : 12, tm ? tm[1] : 0, 0, 0) : null;
     l.timed = !!tm;
   });
@@ -108,31 +113,40 @@ function readFlight(text, now) {
   const desc = legs[1] && !home ? `Flight ${cityOf(legs[0].from)} to ${cityOf(legs[1].to)}` : `Flight ${cityOf(a)} to ${cityOf(b)}${home ? ' and back' : ''}`;
   return { trip: { kind: 'flight', ref: findRef(text, /\bPNR\b|booking\s*ref(?:erence)?|confirmation\s*(?:no|number|code)/gi, /\b[A-Z0-9]{6}\b/g), legs }, desc, booked };
 }
+const clock = (h, min, ap) => [ap ? (+h % 12) + (/p/i.test(ap) ? 12 : 0) : +h, +min];
+/** Every time of day in the text: [{at, t: [hour, minute], early}]. `early` is a time before the departure: boarding, gate, bag drop, reporting. */
+function clocks(text) {
+  return [...text.matchAll(/\b([01]?\d|2[0-3]):([0-5]\d)(?::\d\d)?(?!\d)(?:\s*([ap])(?:\.?m\.?)?(?![a-z]))?/gi)].map((m) => {
+    const before = text.slice(Math.max(0, m.index - 40), m.index).split('\n').pop();
+    return { at: m.index, t: clock(m[1], m[2], m[3]), early: /(?:boarding|gate|report\w*|bag\s*drop|check\s*-?\s*in|closes|printed|issued|booked|utc)[^\d]{0,22}$/i.test(before), land: /\b(?:arr\w*|drop(?:ping|off)?|reach\w*|lands?)\b[^\d]{0,22}$/i.test(before), dep: /\bdep(?:art(?:ure|s|ing)?)?\b[^\d]{0,16}$/i.test(before) };
+  });
+}
 function timeNear(text, from, to = text.length) {
-  const m = text.slice(from, to).match(/\b([01]?\d|2[0-3]):([0-5]\d)(?::\d\d)?\s*(am|pm)?/i);
-  if (!m) return null;
-  const h = +m[1];
-  return [m[3] ? (h % 12) + (/pm/i.test(m[3]) ? 12 : 0) : h, +m[2]];
+  const all = clocks(text.slice(from, to)), c = all.find((x) => x.dep) || all.find((x) => !x.early && !x.land) || all.find((x) => !x.land) || all[0]; // a bus ticket may print only the boarding time
+  if (!c) return null;
+  // IndiGo prints when the bag drop closes in the column before the departure.
+  const row = text.slice(from, Math.min(to, from + 90)), times = clocks(row); // the line can wrap in a screenshot
+  return !c.dep && times.length >= 3 && all[0].at === times[0].at && /(?:bag\s*drop|check\s*-?\s*in)[^\n]*closes/i.test(text) ? times[1].t : c.t;
 }
 
 const STAY = /\b(hotels?|resorts?|inn|residency|villas?|hostel|homestay|palace|suites?|lodge|guest\s?house|cottages?|retreat|oyo|zostel|treebo|fabhotel|marriott|novotel|radisson|hyatt|lemon tree|ibis|airbnb)\b/i;
 const IN_RE = /check(?:ed)?\s*-?\s*in\b/i, OUT_RE = /check(?:ed)?\s*-?\s*out\b/i;
 // Hotels also print Arrival and Departure, but so do buses and trains: believed only next to a hotel word.
 function readStay(text, now) {
-  const loose = STAY.test(text), at = (re, alt) => { const k = text.search(re); return k >= 0 || !loose ? k : text.search(alt); };
+  const loose = STAY.test(text) || /\broom\s*(?:no|rent|charges?|tariff)\b/i.test(text), at = (re, alt) => { const k = text.search(re); return k >= 0 || !loose ? k : text.search(alt); };
   const i = at(IN_RE, /arrival/i), o = at(OUT_RE, /departure/i);
   const nightsSaid = +(text.match(/\b(\d{1,2})\s*(?:room\s*)?nights?\b/i)?.[1] || text.match(/\bnights?\s*[:\-]?\s*(\d{1,2})\b/i)?.[1] || 0);
   if (!((i >= 0 && o >= 0) || (STAY.test(text) && (nightsSaid || /\broom\s*(no|rent|charge|tariff|type)/i.test(text))))) return null;
   const booked = bookedOn(text, now);
   const ds = allDates(text, now);
   const from = (k) => ds.filter((d) => d.at > k);
-  let inn = i >= 0 ? from(i)[0]?.t : ds.find((d) => d.t !== booked)?.t;
+  let inn = (i >= 0 && from(i)[0]?.t) || ds.find((d) => d.t !== booked)?.t;
   let out = inn && (from(Math.max(0, o)).find((d) => d.t > inn) || ds.find((d) => d.t > inn))?.t;
   if (inn && !out && nightsSaid) out = new Date(inn).setDate(new Date(inn).getDate() + nightsSaid);
   if (out && (out - inn) / 864e5 > 60) out = null;
   const lines = text.split(/\n+/).map((l) => l.replace(/\s+/g, ' ').trim());
-  const noise = /check|booking|policy|voucher|invoice|confirm|thank|guest name|address|phone|www|@|gstin|terms|night|charge|total|search|details|^(airbnb|makemytrip|goibibo|agoda|cleartrip|yatra|expedia)\W*$/i;
-  const line = lines.find((l) => STAY.test(l) && !noise.test(l) && l.length < 60) || lines.find((l) => /[a-z]{3}/i.test(l) && !noise.test(l) && !/\d{3,}/.test(l)) || '';
+  const noise = /check|booking|policy|voucher|invoice|confirm|thank|guest name|address|phone|www|@|gstin|terms|night|charge|total|search|details|^(airbnb|oyo|booking\.com|makemytrip|goibibo|agoda|cleartrip|yatra|expedia)\W*$/i;
+  const line = lines.find((l) => STAY.test(l) && !noise.test(l) && l.length < 60 && !/^(?:zostel|treebo|fabhotels?|hotels?|resorts?)\W*$/i.test(l)) || lines.find((l) => STAY.test(l) && !noise.test(l) && l.length < 60) || lines.find((l) => /[a-z]{3}/i.test(l) && !noise.test(l) && !/\d{3,}/.test(l)) || '';
   const name = line.replace(/^(hotel|property)\s*(name)?\s*:\s*/i, '').replace(/[^\w &'.,-]/g, '').trim().slice(0, 40);
   return {
     trip: { kind: 'stay', ref: findRef(text, /(?:booking|confirmation|reservation|invoice|bill|folio)\s*(?:id|no|number|code|ref(?:erence)?|#)\.?/gi, /\b(?=[A-Z0-9.-]*\d)[A-Z0-9][A-Z0-9.-]{3,18}[A-Z0-9]\b/g), in: inn || null, out: out || null },
@@ -143,6 +157,7 @@ const bookedOn = (text, now) => { const m = text.match(/(?:booked\s*on|booking\s
 
 /** {trip, desc, total, booked} for a flight, train or bus ticket or a hotel bill, or null for an ordinary bill. */
 export function readTravel(text, now = Date.now()) {
+  text = text.replace(/\bA[l1|](?=\s?-?\s?\d{3,4}\b)/g, 'AI').replace(/\b[l1|]X(?=\s?-?\s?\d{3,4}\b)/g, 'IX'); // a picture shows AI 865 as "Al 865"
   const r = readRide(text, now) || readFlight(text, now) || readStay(text, now);
   return r && { ...r, total: findTotal(text) };
 }

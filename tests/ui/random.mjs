@@ -4,6 +4,7 @@
 // screen, a page that is not empty, and in every expense what was paid and owed adds up.
 //   BACK=1: Priya and Deepak start as removed from the group; lists each tap that brought one back.
 //   PHONES=2: two admins tap in one shared group; after the last sync both must hold the same.
+//   OLD=<folder of the live version> gives the second phone that version, as in the days after a release.
 import http from 'node:http';
 import { readFile } from 'node:fs/promises';
 import { createRequire } from 'node:module';
@@ -13,13 +14,13 @@ import { mergeGroup, cleanGroup } from '../../js/merge.js';
 const { chromium } = createRequire(import.meta.url)(process.env.PLAYWRIGHT_CORE || 'playwright-core');
 const ROOT = path.resolve(process.env.ROOT || path.join(import.meta.dirname, '../..')), [runs = 10, taps = 150, first = 1] = process.argv.slice(2).map(Number);
 const TYPES = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.json': 'application/json', '.svg': 'image/svg+xml', '.png': 'image/png' };
-const srv = http.createServer(async (q, r) => {
+const serve = (ROOT) => http.createServer(async (q, r) => {
   const p = path.join(ROOT, decodeURIComponent(new URL(q.url, 'http://x').pathname));
   if (!p.startsWith(ROOT)) return r.writeHead(403).end();
   try { const b = await readFile(p.endsWith('/') ? p + 'index.html' : p); r.writeHead(200, { 'Content-Type': TYPES[path.extname(p)] || 'text/html' }).end(b); } catch { r.writeHead(404).end(); }
 });
-await new Promise((ok) => srv.listen(0, '127.0.0.1', ok));
-const base = `http://127.0.0.1:${srv.address().port}/`;
+const srvs = [ROOT, ...(process.env.OLD ? [path.resolve(process.env.OLD)] : [])].map(serve), bases = [];
+for (const s of srvs) { await new Promise((ok) => s.listen(0, '127.0.0.1', ok)); bases.push(`http://127.0.0.1:${s.address().port}/`); }
 
 const T0 = Date.now() - 5 * 864e5, names = { me1: 'Namit', dee1: 'Deepak', pri1: 'Priya', rah1: 'Rahul' };
 const exp = (id, desc, amount, by, at) => ({ id, gid: 'g1', kind: 'expense', desc, amount, date: T0 + at * 864e5, category: 'food', paid: { [by]: amount }, owed: { me1: amount / 4, dee1: amount / 4, pri1: amount / 4, rah1: amount / 4 }, split: { mode: 'equal', parts: { me1: 1, dee1: 1, pri1: 1, rah1: 1 } }, by: 'me1', createdAt: T0, updatedAt: T0 });
@@ -90,6 +91,7 @@ for (let run = first; run < first + runs; run++) {
   const server = { data: null }, phones = [];
   for (const me of TWO ? ['me1', 'rah1'] : ['me1']) {
     const ctx = await browser.newContext({ viewport: { width: 390, height: 844 }, serviceWorkers: 'block', reducedMotion: 'reduce' }), page = await ctx.newPage(), errs = [];
+    const base = bases[phones.length] || bases[0];
     await ctx.route((u) => !u.href.startsWith(base), async (r) => {
       if (!TWO || !/\/g\/g1$/.test(new URL(r.request().url()).pathname) || r.request().method() !== 'POST') return r.abort();
       const b = r.request().postDataJSON(); if (b.data) server.data = mergeGroup(server.data, cleanGroup(b.data));
@@ -125,7 +127,7 @@ for (let run = first; run < first + runs; run++) {
   if (TWO) { const r = await sameOnBoth(phones); if (r) { compared++; note(r, phones[0], taps - 1); } }
   for (const { ctx, page } of phones) { saved += await page.evaluate(() => Object.keys(JSON.parse(localStorage.getItem('hisaab:v1')).expenses).length - 3).catch(() => 0); await ctx.close(); }
 }
-await browser.close(); srv.close();
+await browser.close(); srvs.forEach((s) => s.close());
 for (const f of found.values()) console.log('FAIL ' + f);
 if (process.env.WHERE) console.log([...pages].sort((a, b) => b[1] - a[1]).map((x) => x.join(' ')).join(' | ') + '\n' + [...acts].sort((a, b) => b[1] - a[1]).map((x) => x.join(' ')).join(' | '));
 console.log(`${runs * taps} taps, ${pages.size} pages, ${acts.size} buttons, ${saved} expenses added, ${TWO ? compared + ' of ' + runs + ' pairs compared, ' : ''}${found.size} kinds of fault`);

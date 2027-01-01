@@ -4,8 +4,11 @@
 const CAT_WORDS = { food: 'food drinks dinner lunch', groceries: 'groceries', travel: 'travel cab trip', fuel: 'fuel petrol diesel', home: 'home bills rent', fun: 'fun movies', shopping: 'shopping', health: 'health medicine', settle: 'settlement payment settled' };
 const norm = (s) => String(s || '').toLowerCase().normalize('NFKD').replace(/[̀-ͯ]/g, '');
 
+// Amounts as people write them, "₹1,200", "rs. 340", "1200 rupees", become the number; other commas only part words.
+export const plainQuery = (query) => norm(query).replace(/(\d),(?=\d)/g, '$1').replace(/(?:₹|\b(?:rs|inr)\b\.?)\s*(?=\d)/g, ' ').replace(/(\d)\s*(?:\/-|₹|(?:rs|inr|rupees?)\b\.?)/g, '$1 ').replace(/[,;]+/g, ' ').trim();
+
 export function searchAll(state, query, { limit = 50 } = {}) {
-  const q = norm(query).trim();
+  const q = plainQuery(query);
   if (!q) return { people: [], groups: [], expenses: [] };
   const words = q.split(/\s+/).filter(Boolean);
   const nums = words.map((w) => (/^₹?\d+(\.\d+)?k?$/.test(w) ? Math.round(parseFloat(w.replace('₹', '')) * (w.endsWith('k') ? 1000 : 1) * 100) : null));

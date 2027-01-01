@@ -1,11 +1,13 @@
 // Multi-phone live-group test against the real sync server.
-//   node tests/sim/run.mjs nainital   -> replay the Nainital trip from 2 phones, compare with the chat report
-//   node tests/sim/run.mjs stress     -> 5 phones, skewed clocks, concurrent adds/edits/deletes on the same rows
+//   LIVE=1 node tests/sim/run.mjs nainital   -> replay the Nainital trip from 2 phones, compare with the chat report
+//   LIVE=1 node tests/sim/run.mjs stress     -> 5 phones, skewed clocks, concurrent adds/edits/deletes on the same rows
 import { Worker } from 'node:worker_threads';
 import assert from 'node:assert/strict';
 
 //   MIX=<folder of the live version> gives every second phone the old app, as in the days after a release
 const mode = process.argv[2] || 'nainital';
+// The phones talk to the live server and leave made-up groups there, so a run has to say so.
+if (process.env.LIVE !== '1') { console.error('This makes test groups on the live Hisaab server. Run it with LIVE=1 if that is what you want.'); process.exit(2); }
 const rupee = (p) => '₹' + (p / 100).toLocaleString('en-IN');
 
 let made = 0;

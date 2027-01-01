@@ -232,7 +232,13 @@ textarea.input { resize: none; min-height: 84px; line-height: 1.45; }
 @keyframes breathe { 50% { transform: scale(1.08); box-shadow: 0 0 0 24px rgba(200, 245, 96, 0); } }
 .listen .said { font: 600 22px/1.35 var(--display); min-height: 60px; max-width: 420px; }
 
+.rep { overflow-x: auto; }
+.rep table { width: 100%; border-collapse: collapse; }
+.rep td:not(.num) { overflow-wrap: anywhere; min-width: 72px; }
+.rep .num { white-space: nowrap; }
+.rep tr { break-inside: avoid; }
 @media print {
+  .rep { overflow: visible; }
   .nav, .top, .no-print, .toast { display: none !important; }
   body, html { background: #fff; color: #000; }
   .app { max-width: none; padding: 0; }

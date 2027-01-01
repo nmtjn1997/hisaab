@@ -826,3 +826,84 @@ Deepak ke alawa sab gaye museum 300 maine diye|300|me|me,rah,pri|
 मैंने सबको कॉफी पिलाई 480|480|me|all|
 सिगरेट सिर्फ मेरे लिए 170|170|me|me|
 Rahul ne nahi diya, Priya ne 300 diye chai|300|pri|all|
+# Goa trip and New Year, and amounts a phone writes half in digits
+parasailing 3200 for four of us I paid|3200|me|all|
+New Year party tickets 12000 Deepak booked for everyone|12000|dee|all|
+shack mein lunch 1850 Priya ne pay kiya|1850|pri|all|
+jet ski 1500 only Rahul and me|1500|me|me,rah|
+petrol bharwaya 600 ka maine|600|me|all|
+scooty ka deposit 2000 Rahul ne diya|2000|rah|all|
+Baga se airport taxi 2200 Deepak ne di|2200|dee|all|
+beers 960 Priya didn't drink|960|me|me,dee,rah|
+Tito's entry 4000 paid by Rahul couples only Deepak and Priya|4000|rah|dee,pri|
+cruise 2 thousand 800 I paid|2800|me|all|
+breakfast at Artjuna 1,340 Priya paid with her card|1340|pri|all|
+room service 780 mera aur Deepak ka|780|me|me,dee|
+fish thali 450 each for four|1800|me|all|
+villa ka advance 15000 maine diya tha|15000|me|all|
+villa balance 25000 Deepak paid at check in|25000|dee|all|
+spa 3500 Priya only|3500|me|pri|
+sunscreen aur chappal 740 Priya ke liye maine liya|740|me|pri|
+casino 6000 split between me Rahul and Deepak, Deepak paid|6000|dee|me,rah,dee|
+dolphin trip 1200 kal Rahul ne diye the|1200|rah|all|
+bhel puri 120 everyone except Priya|120|me|me,dee,rah|
+helmet fine 500 Rahul ka hi hai|500|me|rah|
+tattoo 2500 for Deepak, I paid|2500|me|dee|
+cab to Dudhsagar five thousand five hundred Priya paid|5500|pri|all|
+late checkout charge 999 Rahul ne bhara|999|rah|all|
+coconut water 60 60 rupees|60|me|all|
+DJ night 8000 aadha maine aadha Rahul ne diya|8000|me,rah|all|
+snacks 350 Deepak ne apne liye liya|350|dee|dee|
+dinner at Thalassa came to 6800 Rahul swiped his card|6800|rah|all|
+champagne 5600 I'll pay|5600|me|all|
+bike repair teen sau pachas Deepak ne karwaya|350|dee|all|
+souvenirs 1100 not for Rahul|1100|me|me,dee,pri|
+water sports package 9999 paid from my card|9999|me|all|
+Anjuna market shopping 2300 mine only|2300|me|me|
+dhai hazaar ka dinner Priya ki taraf se|2500|pri|all|
+momos 180 hum teeno ne khaya Priya nahi thi|180|me|me,dee,rah|
+uber 430 for me and Priya she paid|430|pri|me,pri|
+villa 1 lakh 20,000|120000|me|all|
+villa 1 lakh 20 thousand paid by Deepak|120000|dee|all|
+cab 5 hundred|500|me|all|
+cab 5 hundred paid by Rahul|500|rah|all|
+hotel 12 thousand 500|12500|me|all|
+hotel 12 thousand 5 hundred Priya paid|12500|pri|all|
+dinner 2 thousand 8 hundred and 50|2850|me|all|
+flight 15 hundred for Rahul and me|1500|me|me,rah|
+hotel 2 thousand 4 people|2000|me|all|
+rent 1.5 lakh|150000|me|all|
+hotel 2 hazaar 500 Deepak ne diye|2500|dee|all|
+2 thousand 300 for scuba paid by Priya|2300|pri|all|
+lunch 3 hundred 50 rupees|350|me|all|
+boat 1 thousand 50|1050|me|all|
+dinner 1200 actually 2 thousand 800|2800|me|all|
+hotel 4 thousand for 2 nights|4000|me|all|
+cab 2 thousand on 28 december|2000|me|all|
+drinks 6 hundred each|2400|me|all|
+villa 2 lakhs 35 thousand 5 hundred|235500|me|all|
+gift 1 crore|10000000|me|all|
+fish thali 300 per person for 4 people|1200|me|all|
+prawns 250 each for four paid by Deepak|1000|dee|all|
+lunch 900 Rahul paid with his phone|900|rah|all|
+dinner 700 Deepak paid from his own account|700|dee|all|
+penalty 400 Priya ka hi tha|400|me|pri|
+resort 3 lakh 50 thousand Deepak ne diya|350000|dee|all|
+hotel 8 thousand 999|8999|me|all|
+train tickets 4 thousand 260 for Priya and Deepak|4260|me|pri,dee|
+petrol 7 hundred by Rahul|700|rah|all|
+lunch 1 thousand 1 hundred 80|1180|me|all|
+flight 1 lakh 5,500 paid by Priya|105500|pri|all|
+cab 2 hazaar 250 Rahul ne diye|2250|rah|all|
+2 lakh 10 hazaar ka villa Deepak ne liya|210000|dee|all|
+saade 3 lakh ka package|350000|me|all|
+dinner 3 thousand, except Priya|3000|me|me,dee,rah|
+dinner 2 thousand 3 ways me Rahul Priya|2000|me|me,rah,pri|
+paid 9 hundred 99 for drinks|999|me|all|
+snacks 1 hundred 20 each for four people|480|me|all|
+hotel 6 thousand 5 december|6000|me|all|
+beach towel 5 hundred Priya only|500|me|pri|
+scooter 1 thousand 2 days|1000|me|all|
+brunch 1 thousand 400 Rahul paid with his gpay|1400|rah|all|
+cab 2 thousand 7 pm|2000|me|all|
+hotel 25 thousand 5 hundred split between me and Priya|25500|me|me,pri|
