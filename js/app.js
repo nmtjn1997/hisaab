@@ -849,6 +849,7 @@ function linkSheet() {
 }
 const openLinkBtn = (cls = 'btn block') => `<button class="${cls}" type="button" data-act="openLink">${icon('link', 'sm')} Open a group link</button>`;
 // On an iPhone the app on the Home Screen keeps its own data, apart from Safari's.
+const standalone = () => !!navigator.standalone || matchMedia('(display-mode: standalone)').matches;
 const iPhoneTab = () => (/iPhone|iPad|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1)) && !navigator.standalone && !matchMedia('(display-mode: standalone)').matches;
 function viewWelcome() {
   return {
@@ -1714,7 +1715,7 @@ function hear(t) {
     const rest = t.slice(m.index + m[0].length).replace(/^[\s,.]+/, '');
     const saved = draft.id && st().expenses[draft.id];
     // Starting over on a saved expense goes back to what was saved; it must not become a second expense.
-    draft = { ...(saved ? draftOf(saved) : newDraft(draft.gid)), key: draft.key };
+    draft = { ...(saved ? openEdit(saved) : newDraft(draft.gid)), key: draft.key };
     if (saved) { if (rest) hear(rest); return; }
     draft.text = rest;
   } else {
@@ -1790,15 +1791,34 @@ function keepCat(desc, category) {
   const k = catKey(desc); if (!k) return;
   st().settings.cats = [...(st().settings.cats || []).filter(([x]) => x !== k), [k, category]].slice(-200);
 }
-const draftOf = (editing) => ({ ...newDraft(editing.gid), trip: editing.trip ? clone(editing.trip) : null, repeat: editing.repeat && !editing.repeat.until ? editing.repeat.every : null, repeatOf: editing.repeatOf, id: editing.id, kind: editing.kind, text: editing.text || '', desc: editing.desc, amount: String(editing.amount / 100), date: editing.date, category: editing.category, paid: { ...editing.paid }, multiPay: Object.keys(editing.paid).length > 1, split: editing.split ? JSON.parse(JSON.stringify(editing.split)) : { mode: 'exact', parts: { ...editing.owed } }, items: editing.items ? JSON.parse(JSON.stringify(editing.items)) : null, note: editing.note || '', receiptId: editing.receiptId || null, touched: { amount: 1, desc: 1, category: 1, date: 1, paid: 1, split: 1, repeat: 1 }, seen: editing.text || '' });
+// The sentence an expense was added with is shown for editing only while it still says what the expense is now.
+function stillSays(e) {
+  if (!e.text) return false;
+  try {
+    const mem = memberList(e.gid), r = parseExpense(e.text, { people: peopleFor(mem), members: mem, me: st().me, ...familyCtx(e.gid), owes: owesIn(e.gid) });
+    const same = (a, b) => [...new Set([...Object.keys(a), ...Object.keys(b)])].every((k) => Math.abs((a[k] || 0) - (b[k] || 0)) < 2);
+    return r.amount === e.amount && catKey(r.desc) === catKey(e.desc) && same(r.paid, e.paid)
+      && (!/split|share|between|equal|every|except|with|only|sab|beech|%|\d\s*[-:/]\s*\d/i.test(e.text) || same(computeOwed(r.amount, r.split), e.owed)); // silent on the split: nothing to disagree with
+  } catch { return false; }
+}
+// An open edit follows the expense: what was changed elsewhere meanwhile (quick edit, a friend's phone) comes in, and what was changed here stays.
+const EDIT_PARTS = [['amount', 'paid', 'multiPay', 'split', 'items', 'newPeople', 'gid'], ['desc', 'category'], ['date'], ['note'], ['receiptId'], ['repeat'], ['trip'], ['text', 'seen']];
+const partsOf = (d) => EDIT_PARTS.map((keys) => JSON.stringify(keys.map((k) => d[k] ?? null)));
+function openEdit(editing, old) {
+  const fresh = draftOf(editing);
+  Object.assign(fresh, { key: editing.id, at: editing.updatedAt, was: partsOf(fresh) });
+  if (old) partsOf(old).forEach((now, i) => { if (now !== old.was[i]) for (const k of EDIT_PARTS[i]) fresh[k] = old[k]; });
+  return fresh;
+}
+const draftOf = (editing) => ({ ...newDraft(editing.gid), trip: editing.trip ? clone(editing.trip) : null, repeat: editing.repeat && !editing.repeat.until ? editing.repeat.every : null, repeatOf: editing.repeatOf, id: editing.id, kind: editing.kind, text: stillSays(editing) ? editing.text : '', desc: editing.desc, amount: String(editing.amount / 100), date: editing.date, category: editing.category, paid: { ...editing.paid }, multiPay: Object.keys(editing.paid).length > 1, split: editing.split ? JSON.parse(JSON.stringify(editing.split)) : { mode: 'exact', parts: { ...editing.owed } }, items: editing.items ? JSON.parse(JSON.stringify(editing.items)) : null, note: editing.note || '', receiptId: editing.receiptId || null, touched: { amount: 1, desc: 1, category: 1, date: 1, paid: 1, split: 1, repeat: 1 }, seen: stillSays(editing) ? editing.text : '' });
 function viewAdd(editId) {
   const editing = editId ? st().expenses[editId] : null;
   if (editId && !editing) return null;
   if (editing && !canEditExp(editing)) { setTimeout(() => toast(ADMIN_ONLY), 50); history.replaceState(history.state, '', '#/e/' + editId); return viewExpense(editId); }
   const key = editId || 'new:' + (Q.get('g') || '') + (Q.get('q') || '') + (Q.get('scan') || '') + (Q.get('shared') ? 'shared' : '');
-  if (!draft || draft.key !== key) {
+  if (!draft || draft.key !== key || (editing && draft.at !== editing.updatedAt)) {
     if (editing) {
-      draft = draftOf(editing);
+      draft = openEdit(editing, draft?.key === key && draft.was ? draft : null);
     } else {
       draft = newDraft(Q.get('g'));
       if (Q.get('q')) { draft.text = Q.get('q'); applyParse(); }
@@ -1812,15 +1832,17 @@ function viewAdd(editId) {
     tab: 'add', title: editing ? (editing.kind === 'settle' ? 'Edit payment' : 'Edit expense') : 'Add expense', back: editing ? '/e/' + editId : draft.gid ? '/g/' + draft.gid : '/', nav: false,
     html: `
     ${editing?.kind === 'settle' ? '' : `<div class="smart">
-      <textarea id="smart" rows="2" placeholder="Say or type it: “Pizza 900 paid by Deepak, split with me and Rahul”" aria-label="Describe the expense">${esc(draft.text)}</textarea>
+      <textarea id="smart" rows="2" placeholder="${editing ? 'Say or type a change: “actually 1500”, “paid by Deepak”' : 'Say or type it: “Pizza 900 paid by Deepak, split with me and Rahul”'}" aria-label="Describe the expense">${esc(draft.text)}</textarea>
       <div class="bar">
         <button class="btn sm" data-act="scan" ${flag('scan') ? '' : 'hidden'}>${icon('camera', 'sm')} Bill or ticket</button>
+        ${flag('scan') && navigator.clipboard?.read ? `<button class="btn sm" data-act="pastePic" aria-label="Paste a copied screenshot">${icon('paste', 'sm')} Paste</button>` : ''}
         <span class="sp"><span id="applyst"></span></span>
         ${draft.text ? `<button class="icon-btn" data-act="clearSmart" aria-label="Clear">${icon('x', 'sm')}</button>` : ''}
         <button class="mic" data-act="speak" aria-label="Speak" ${flag('voice') ? '' : 'hidden'}>${icon('mic')}</button>
       </div>
       <div class="preview" id="pv"></div>
     </div>
+    ${IPHONE && flag('scan') && !editing && !draft.text && !draft.scan && !st().settings.inboxOk ? `<a class="row card sc-tip" href="#/shortcut">${icon('share')}<div class="main"><div class="t">Add from a screenshot</div><div class="s" style="white-space:normal">Share it from Photos, Paytm or any app</div></div>${icon('right', 'sm')}</a>` : ''}
     <input type="file" id="file" accept="image/*,application/pdf,.pdf" hidden>
     <div id="scanbox"></div>
     <div id="kept"></div>
@@ -2391,7 +2413,8 @@ async function saveDraft(btn) {
     }
     const split = draft.kind === 'settle' ? { mode: 'exact', parts: owed } : draft.split.mode === 'items' ? { mode: 'items', parts: {} } : { mode: draft.split.mode, parts: fix(draft.split.parts) };
     const items = draft.split.mode === 'items' && draft.items ? draft.items.map((it) => ({ ...it, who: it.who.map((w) => map[w] || w) })) : null;
-    const id = S.upsertExpense({ id: draft.id, gid: draft.gid, kind: draft.kind || 'expense', text: pieces()[0] || undefined, desc: (draft.desc || CAT_NAMES[draft.category] || 'Expense').trim().slice(0, 80), amount: total, date: draft.date, category: draft.kind === 'settle' ? 'settle' : draft.category, paid, owed, split, items, note: draft.note.trim(), trip: draft.trip || (st().expenses[draft.id]?.trip === undefined ? undefined : null), receiptId, ...(had && had !== receiptId ? { picOff: had } : {}), ...(was?.deleted ? { deleted: false } : {}), ...(draft.repeatOf ? {} : { repeat: draft.repeat ? { every: draft.repeat } : null }) });
+    const old = st().expenses[draft.id]; // what it was added with stays its first sentence
+    const id = S.upsertExpense({ id: draft.id, gid: draft.gid, kind: draft.kind || 'expense', text: (old?.text && !stillSays(old) ? old.text : pieces()[0] || old?.text) || undefined, desc: (draft.desc || CAT_NAMES[draft.category] || 'Expense').trim().slice(0, 80), amount: total, date: draft.date, category: draft.kind === 'settle' ? 'settle' : draft.category, paid, owed, split, items, note: draft.note.trim(), trip: draft.trip || (st().expenses[draft.id]?.trip === undefined ? undefined : null), receiptId, ...(had && had !== receiptId ? { picOff: had } : {}), ...(was?.deleted ? { deleted: false } : {}), ...(draft.repeatOf ? {} : { repeat: draft.repeat ? { every: draft.repeat } : null }) });
     if (draft.pickedCat && draft.kind !== 'settle') { keepCat(draft.desc, draft.category); S.save(); }
     if (sent) queuePhoto(draft.gid, sent);
     if (had && had !== receiptId) S.dropReceipt(had).catch(() => {});
@@ -2635,7 +2658,7 @@ async function viewJoin(gid, key) {
 
 // ---------- the iPhone shortcut ----------
 function viewShortcut() {
-  return { title: 'Share menu', back: '/settings', html: shortcutHTML({ iphone: IPHONE, tab: iPhoneTab(), push: Push.status() === 'on' }) };
+  return { title: 'Add from a screenshot', back: '/settings', html: shortcutHTML({ iphone: IPHONE, tab: iPhoneTab(), push: Push.status() === 'on', ok: st().settings.inboxOk, paste: !!navigator.clipboard?.read && flag('scan') }) };
 }
 
 // ---------- settings ----------
@@ -2649,13 +2672,10 @@ function viewSettings() {
   return {
     title: 'Settings', back: '/', tab: '',
     html: `<a class="row card" href="#/p/${st().me}" style="margin-top:8px">${av(st().me)}<div class="main"><div class="t">${esc(me.name)}</div><div class="s">${me.upi ? 'UPI ' + esc(me.upi) : 'Add your UPI ID so friends can pay you in one tap'}</div></div>${icon('right', 'sm')}</a>
-      <h2 class="h2">Look</h2>
-      <nav class="seg">${[['system', 'System'], ['dark', 'Dark'], ['light', 'Light']].map(([k, l]) => `<button data-theme-set="${k}" aria-selected="${s.theme === k}">${l}</button>`).join('')}</nav>
-      <label class="field" style="margin-top:12px"><span>Currency symbol</span><select class="input" id="cur">${['₹', '$', '€', '£', 'AED ', 'S$'].map((c) => `<option value="${c}" ${c === cur() ? 'selected' : ''}>${c}</option>`).join('')}</select></label>
-      ${installEvt ? `<button class="btn primary block" data-act="install">${icon('download', 'sm')} Install app on this phone</button>` : `<div class="note">${icon('download', 'sm')} Install: browser menu → “Add to Home screen”.</div>`}
+      ${installEvt ? `<button class="btn primary block" style="margin-top:12px" data-act="install">${icon('download', 'sm')} Install app on this phone</button>` : standalone() ? '' : `<div class="note" style="margin-top:12px">${icon('download', 'sm')}<span><b>Put Hisaab on your Home Screen.</b> ${IPHONE ? 'In Safari tap Share, then Add to Home Screen.' : 'In the browser menu tap Add to Home screen.'}</span></div>`}
+      ${IPHONE ? `<h2 class="h2">Screenshots and bills</h2>${shortcutRow(s.inboxOk ? ago(s.inboxOk) : '')}` : ''}
       <h2 class="h2">Notifications</h2>
       ${(() => { const ps = Push.status(); return `<div class="list"><div class="row" style="cursor:default"><div class="main"><div class="t">Reminders and live updates</div><div class="s" style="white-space:normal">${esc(PUSH_NOTE[ps])}</div></div>${ps === 'on' || ps === 'off' ? `<button class="check" role="switch" id="pushsw" aria-checked="${ps === 'on'}" aria-label="Notifications">${icon('check')}</button>` : ''}</div></div>`; })()}
-      ${IPHONE ? `<h2 class="h2">Share menu</h2>${shortcutRow()}` : ''}
       <h2 class="h2">Your data</h2>
       ${Acc.signedIn()
         ? `<div class="list"><div class="row" style="cursor:default"><div class="main"><div class="t">Backed up to Google</div><div class="s" style="white-space:normal">${esc(s.account.email || s.account.name || 'Signed in')} · ${s.account.at ? 'saved ' + ago(s.account.at) : 'saving'}. Sign in on another phone to see the same groups.</div></div></div></div>
@@ -2668,6 +2688,9 @@ function viewSettings() {
       <label class="btn block" style="margin-top:10px" ${flag('splitwiseImport') ? '' : 'hidden'}>${icon('upload', 'sm')} Import from Splitwise (CSV)<input type="file" accept=".csv,text/csv" id="swcsv" hidden></label>
       <p class="faint small" style="margin:6px 4px" ${flag('splitwiseImport') ? '' : 'hidden'}>In Splitwise: open a group → settings → Export as spreadsheet.</p>
       <button class="btn ghost block" style="margin-top:10px" data-act="loadSample" ${flag('sampleData') ? '' : 'hidden'}>${icon('sparkle', 'sm')} Add a sample trip to explore</button>
+      <h2 class="h2">Look</h2>
+      <nav class="seg">${[['system', 'System'], ['dark', 'Dark'], ['light', 'Light']].map(([k, l]) => `<button data-theme-set="${k}" aria-selected="${s.theme === k}">${l}</button>`).join('')}</nav>
+      <label class="field" style="margin-top:12px"><span>Currency symbol</span><select class="input" id="cur">${['₹', '$', '€', '£', 'AED ', 'S$'].map((c) => `<option value="${c}" ${c === cur() ? 'selected' : ''}>${c}</option>`).join('')}</select></label>
       <h2 class="h2">Features</h2>
       <p class="faint small" style="margin:-4px 4px 10px">Switch parts of the app on or off on this phone. Defaults come from the app.</p>
       <nav class="seg" aria-label="Preset">${[['simple', 'Simple'], ['all', 'Everything']].map(([k, l]) => `<button data-act="preset" data-p="${k}" aria-selected="${EXTRAS.every((x) => flag(x) === (k === 'all'))}">${l}</button>`).join('')}</nav>
@@ -3103,10 +3126,19 @@ const ACT = {
   copyInbox: async (b) => {
     try {
       // Safari allows the copy only in the tap itself, so the text may follow as a promise.
-      const url = b.dataset.url, t = Inbox.code().then((c) => (url ? Inbox.BASE + c : c));
+      const t = Inbox.code().then((c) => Inbox.BASE + c);
       await (window.ClipboardItem ? navigator.clipboard.write([new ClipboardItem({ 'text/plain': t.then((c) => new Blob([c], { type: 'text/plain' })) })]) : navigator.clipboard.writeText(await t));
-      toast(url ? 'Address copied. Paste it in the sending step.' : 'Code copied. Paste it when the shortcut asks.', { ms: 6000 });
+      toast('Address copied. Paste it in the shortcut.', { ms: 6000 });
     } catch { toast('Could not copy. Check your connection and try again.'); }
+  },
+  pastePic: async () => {
+    try {
+      for (const it of await navigator.clipboard.read()) {
+        const type = it.types.find((t) => t.startsWith('image/'));
+        if (type) { const b = await it.getType(type); return scanFile(new File([b], 'pasted', { type: b.type || type })); }
+      }
+      toast('No picture is copied. In Photos tap Share, then Copy Photo.', { ms: 7000 });
+    } catch { toast('Nothing was pasted. Copy a screenshot, tap Paste here, then tap the small Paste bubble.', { ms: 7000 }); }
   },
   copyRef: async (b) => { try { await navigator.clipboard.writeText(b.dataset.ref); toast(`Copied ${b.dataset.ref}`); } catch { toast(b.dataset.ref); } },
   preset: (b) => { const f = { ...(st().settings.flags || {}) }; EXTRAS.forEach((k) => (f[k] = b.dataset.p === 'all')); st().settings.flags = f; S.save(); buzz(); render(); },

@@ -30,6 +30,7 @@ export async function collect() {
     if (r.status !== 200) return false;
     const b = await r.blob(), id = r.headers.get('X-File');
     await (await caches.open('hisaab-shared')).put('file', new Response(b, { headers: { 'Content-Type': b.type, 'X-Name': b.type === 'application/pdf' ? 'shared.pdf' : 'shared.jpg' } }));
+    set().inboxOk = Date.now(); S.save(); // the shortcut works on this phone
     await fetch(`${BASE}${set().inbox}/${id}`, { method: 'DELETE' }).catch(() => {}); // not deleted: it would come once more, never be lost
     return true;
   } catch { return false; } finally { busy = false; }

@@ -436,7 +436,7 @@ for (const [first, then] of [['dinner 1200 paid by Rahul', 'remove Priya'], ['di
     t(`edit: "${words}" ${how}${text ? ' after earlier words' : ''} changes only that`, { at: '#/e/e1/edit', expenses: { e1: { ...saved, ...(text ? { text } : {}) } } }, async (h) => {
       let live;
       const tapNamed = async (box) => { const m = (await h.page.locator(box).innerText()).match(/[Tt]ap (Add|Done|Save changes)/); if (m) assert.ok(await h.page.locator(box === '.listen' ? '.listen button' : '#save').filter({ hasText: m[1] }).count(), `the hint says ${m[0]}`); };
-      if (how === 'typed') { await h.page.locator('#smart').fill([text, words].filter(Boolean).join(', ')); await h.tick(300); live = await pillsIn(h, '#pv'); await h.tick(2600); }
+      if (how === 'typed') { await h.page.locator('#smart').fill([await h.page.locator('#smart').inputValue(), words].filter(Boolean).join(', ')); await h.tick(300); live = await pillsIn(h, '#pv'); await h.tick(2600); }
       else { await h.mic(); await h.say([[words, true]]); live = await pillsIn(h, '.listen'); await tapNamed('.listen'); if (process.env.SHOT) { await h.page.waitForTimeout(700); await h.page.screenshot({ path: path.join(process.env.SHOT, 'editmic.png') }); } await h.page.getByRole('button', { name: 'Done' }).click(); await h.tick(2600); await h.page.waitForTimeout(300); }
       await tapNamed('#pv');
       assert.deepEqual(live, await pillsIn(h, '#pv'), 'the live view differs from the form');
@@ -1240,11 +1240,11 @@ t('share menu: a form in use is left alone', { ...INBOX, at: '#/add' }, async (h
 t('share menu: Settings on an iPhone opens the steps, which give the code, and nobody without one asks the server', { at: '#/settings', sr: { ios: true } }, async (h) => {
   const seen = await shareServer(h, []); await h.tick(2000); assert.deepEqual(seen, []);
   await h.page.context().grantPermissions(['clipboard-read', 'clipboard-write']);
-  await h.page.getByText('Send pictures to Hisaab').click(); await h.page.waitForSelector('.sc'); const { SHORTCUT } = await import('../../js/shortcut.js'); assert.equal(await h.page.locator('.sc-step').count(), SHORTCUT ? 4 : 6);
+  await h.page.getByText('Add from a screenshot').click(); await h.page.waitForSelector('.sc'); const { SHORTCUT } = await import('../../js/shortcut.js'); assert.equal(await h.page.locator('.sc').last().locator('.sc-step').count(), SHORTCUT ? 4 : 6);
   if (process.env.SHOT) await h.page.screenshot({ path: process.env.SHOT + '/shortcut-nolink.png', fullPage: true });
-  await h.page.getByRole('button', { name: /Copy my (code|address)/ }).click(); await h.page.locator('.toast').waitFor();
-  assert.match(await h.page.locator('.toast').innerText(), /(Code|Address) copied/); assert.match((await h.state()).settings.inbox, /^[0-9a-f]{32}$/);
-  assert.equal(await h.page.evaluate(() => navigator.clipboard.readText()), (SHORTCUT ? '' : 'https://hisaab-sync.backinstock.workers.dev/in/') + (await h.state()).settings.inbox);
+  await h.page.getByRole('button', { name: 'Copy my address' }).click(); await h.page.locator('.toast').waitFor();
+  assert.match(await h.page.locator('.toast').innerText(), /Address copied/); assert.match((await h.state()).settings.inbox, /^[0-9a-f]{32}$/);
+  assert.equal(await h.page.evaluate(() => navigator.clipboard.readText()), 'https://hisaab-sync.backinstock.workers.dev/in/' + (await h.state()).settings.inbox);
   await h.page.getByText('How to remove it').click(); assert.ok(await h.page.getByText('tap Delete. Your groups').isVisible());
 });
 t('share menu: the steps open the download outside the app, and without one they show how to make it', { at: '#/shortcut', sr: { ios: true } }, async (h) => {
@@ -1543,7 +1543,7 @@ t('report: Insights leads to it, and it opens and makes its PDF without internet
   await h.page.evaluate(async () => { await navigator.serviceWorker.register('sw.js'); await navigator.serviceWorker.ready; }); await h.page.reload(); assert.equal(await h.page.evaluate(() => !!navigator.serviceWorker.controller), true);
   await h.page.context().setOffline(true); await h.page.reload();
   await h.page.getByText('Full report').click(); await h.page.waitForSelector('.rp'); await h.tick(3000); assert.equal((await savedPDF(h)).name, 'Goa report.pdf');
-  await goTo(h, '#/shortcut'); await h.tick(300); assert.match(await h.page.locator('#view').innerText(), /Share a picture/);
+  await goTo(h, '#/shortcut'); await h.tick(300); assert.match(await h.page.locator('#view').innerText(), /Screenshot in, expense out/);
 });
 t('report: a group with nothing in it says so', { at: '#/g/g1/report', ready: '#view .empty' }, async (h) => { assert.match(await h.page.locator('#view').innerText(), /Nothing to report yet/); assert.equal(await h.page.locator('[data-act=reportSave]').count(), 0); });
 t('balance picture: both names of a payment, everyone, and no text over another', { at: '#/g/g1' }, async (h) => {
@@ -1985,6 +1985,29 @@ const bills = (n = 120) => Object.fromEntries(Array.from({ length: n }, (_, i) =
 const frames = async (h) => { for (let i = 0; i < 8; i++) { await h.tick(90); await h.page.waitForTimeout(50); } };
 const topOf = (h, id) => h.page.locator(`a.row[href="#/e/${id}"]`).evaluate((a) => Math.round(a.getBoundingClientRect().top));
 const scrollToRow = async (h, id) => { for (let i = 0; i < 4; i++) { await h.page.locator(`a.row[href="#/e/${id}"]`).evaluate((a) => a.scrollIntoView({ block: 'center' })); await h.page.waitForTimeout(80); } };
+// ---------- quick edit and full edit show one expense ----------
+const pani = (over = {}) => ({ x1: { ...bills(1).x000, id: 'x1', text: 'Narial Pani ₹200 split with Deepak', desc: 'Narial pani', amount: 20000, paid: { me1: 20000 }, owed: { me1: 10000, dee1: 10000 }, ...over } });
+const quick = async (h, amount) => { await h.page.getByLabel('Change Narial pani', { exact: true }).click(); await h.page.locator('#qe [name=amt]').fill(amount); await h.page.locator('#qe [type=submit]').click(); await h.tick(400); };
+t('one expense: the full edit shows what the quick edit saved, also when it was open before', { at: '#/g/g1', expenses: pani() }, async (h) => {
+  await goTo(h, '#/e/x1/edit'); assert.match(await h.page.locator('#smart').inputValue(), /Narial Pani ₹200/); assert.match(await h.page.locator('#save').innerText(), /200/);
+  await goTo(h, '#/g/g1'); await quick(h, '201'); await goTo(h, '#/e/x1/edit');
+  assert.match(await h.page.locator('#save').innerText(), /201/); assert.equal(await h.page.locator('#smart').inputValue(), '', 'the old sentence no longer says what it is'); assert.ok(!/₹200/.test(await h.page.locator('#view').innerText()));
+  await h.page.locator('#save').click(); await h.tick(600); const e = (await h.state()).expenses.x1; assert.deepEqual([e.amount, e.paid, e.owed, e.text], [20100, { me1: 20100 }, { me1: 10050, dee1: 10050 }, 'Narial Pani ₹200 split with Deepak']);
+});
+t('one expense: what was typed in the full edit stays, the rest follows the quick edit', { at: '#/g/g1', expenses: pani() }, async (h) => {
+  await goTo(h, '#/e/x1/edit'); await h.page.locator('#desc').fill('Coconut'); await h.tick(300); await goTo(h, '#/g/g1'); await quick(h, '250'); await goTo(h, '#/e/x1/edit');
+  assert.equal(await h.page.locator('#desc').inputValue(), 'Coconut'); assert.match(await h.page.locator('#save').innerText(), /250/);
+});
+t('one expense: a typed change counts on the amount it has now', { at: '#/e/x1/edit', expenses: pani({ amount: 20100, paid: { me1: 20100 }, owed: { me1: 10050, dee1: 10050 } }) }, async (h) => {
+  assert.equal(await h.page.locator('#smart').inputValue(), ''); await h.page.locator('#smart').fill('paid by Deepak'); await h.page.locator('#smart').blur(); await h.tick(2500); await h.page.locator('#save').click(); await h.tick(600);
+  const e = (await h.state()).expenses.x1; assert.deepEqual([e.amount, e.paid, e.desc], [20100, { dee1: 20100 }, 'Narial pani']);
+});
+t('paste: a copied screenshot is read on the add screen, and without one it says how', { at: '#/add', sr: { ios: true } }, async (h) => {
+  assert.ok(await h.page.getByText('Add from a screenshot').isVisible());
+  await h.page.evaluate(() => { navigator.clipboard.read = async () => [{ types: ['text/plain'] }]; }); await h.page.getByLabel('Paste a copied screenshot').click(); await h.page.getByText('No picture is copied').waitFor(); await h.tick(600); await h.page.waitForTimeout(600); // a second tap within half a second is ignored
+  await h.page.evaluate(() => { const c = document.createElement('canvas'); c.width = c.height = 40; c.getContext('2d').fillRect(0, 0, 9, 9); navigator.clipboard.read = async () => [{ types: ['image/png'], getType: () => new Promise((ok) => c.toBlob(ok, 'image/png')) }]; }); await h.page.getByLabel('Paste a copied screenshot').click();
+  let read = false; for (let i = 0; i < 60 && !read; i++) { await h.tick(200); await h.page.waitForTimeout(100); read = await h.page.evaluate(() => !!document.querySelector('#scanbox')?.innerHTML.trim()); } assert.ok(read, 'the picture is being read');
+});
 t('edit: the three dots change type, payer and amount without leaving the search', { at: '#/search?q=Bill', expenses: bills() }, async (h) => {
   await scrollToRow(h, 'x030'); const was = await topOf(h, 'x030');
   await h.page.getByLabel('Change Bill 30', { exact: true }).click(); await h.page.waitForSelector('#qe');
