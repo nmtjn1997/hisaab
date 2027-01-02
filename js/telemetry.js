@@ -2,7 +2,7 @@
 // and crash messages. Never names, amounts, notes, bill text or group keys.
 import { scrub } from './scrub.js';
 const BASE = 'https://hisaab-sync.backinstock.workers.dev';
-const VERSION = 'h-2701021435';
+const VERSION = 'h-2701021611';
 // A copy opened on a developer's computer, by a person or a test, is not a user.
 const LOCAL = /^(localhost|127\.0\.0\.1|\[::1\])$/.test(globalThis.location?.hostname || '');
 let queue = [], timer = null, enabledFn = () => !LOCAL;

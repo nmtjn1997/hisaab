@@ -41,7 +41,7 @@ export function countUp(root, format) {
 export function stagger(root) {
   if (calm()) return;
   let i = 0;
-  for (const el of root.querySelectorAll('.list > .row, .stack > .card, .bars > .bar-row')) {
+  for (const el of root.querySelectorAll('.list > .row, .list > .prow, .stack > .card, .bars > .bar-row')) {
     if (i > 14) break;
     el.style.setProperty('--i', i++);
     el.classList.add('in');

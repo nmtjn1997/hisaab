@@ -93,6 +93,7 @@ main { padding: 4px 16px 0; }
 /* lists */
 /* Rows outside the screen are not drawn until they are scrolled to; long trips have hundreds. */
 .list > .row:nth-child(n + 21) { content-visibility: auto; contain-intrinsic-size: auto 44px; }
+.list > .prow:nth-child(n + 21) { content-visibility: auto; contain-intrinsic-size: auto 68px; }
 .list { background: var(--surface); border: 1px solid var(--line); border-radius: var(--r); overflow: hidden; }
 .row { display: flex; align-items: center; gap: 12px; padding: 12px 14px; min-height: 60px; width: 100%; background: none; border: 0; text-align: left; cursor: pointer; transition: background .12s; }
 .row + .row { border-top: 1px solid var(--line); }
@@ -232,6 +233,30 @@ textarea.input { resize: none; min-height: 84px; line-height: 1.45; }
 @keyframes breathe { 50% { transform: scale(1.08); box-shadow: 0 0 0 24px rgba(200, 245, 96, 0); } }
 .listen .said { font: 600 22px/1.35 var(--display); min-height: 60px; max-width: 420px; }
 
+.rp-name { font: 800 24px/1.2 var(--display); letter-spacing: -.02em; overflow-wrap: anywhere; }
+.rp-v { font: 800 20px/1.3 var(--display); overflow-wrap: anywhere; }
+.rp-l { display: flex; gap: 8px; align-items: center; min-width: 0; }
+.rp-facts { margin: 0; padding: 14px 16px 14px 32px; }
+.rp-facts li + li { margin-top: 8px; }
+.rp-facts li { overflow-wrap: anywhere; }
+.rp-facts li::marker { color: var(--faint); }
+.rp-pay { display: flex; justify-content: space-between; gap: 12px; padding: 8px 0; }
+.rp-pay + .rp-pay { border-top: 1px solid var(--line); }
+.rp-pay > span { min-width: 0; overflow-wrap: anywhere; }
+.rp th { text-align: left; padding: 4px 6px 8px 0; font-size: 12px; color: var(--muted); border-bottom: 1px solid var(--line); }
+.rp td { padding: 9px 6px 9px 0; font-size: 14px; vertical-align: top; border-bottom: 1px solid var(--line); }
+.rp th.num, .rp td.num { text-align: right; padding-right: 0; padding-left: 6px; }
+.rp .rp-main td { border-bottom: 0; padding-bottom: 0; }
+.rp-sub td { padding-top: 0; font-size: 12px; color: var(--muted); }
+.rp tbody tr:last-child td { border-bottom: 0; }
+.rep .rp-d { min-width: 50px; color: var(--muted); }
+.sc { list-style: none; margin: 0; padding: 0; display: grid; gap: 10px; }
+.sc-step { display: flex; gap: 12px; }
+.sc-step > div { flex: 1; min-width: 0; }
+.sc-step h3 { font: 700 16px/1.75 var(--display); margin: 0; }
+.sc-step p { margin: 2px 0 0; font-size: 14px; color: var(--muted); }
+.sc-step .btn { margin-top: 12px; }
+.sc-n { width: 28px; height: 28px; flex: none; border-radius: 50%; display: grid; place-items: center; background: var(--accent); color: var(--on-accent); font: 800 14px var(--display); }
 .rep { overflow-x: auto; }
 .rep table { width: 100%; border-collapse: collapse; }
 .rep td:not(.num) { overflow-wrap: anywhere; min-width: 72px; }
@@ -438,6 +463,26 @@ main:focus { outline: none; }
 .prow { display: flex; align-items: center; }
 .prow + .prow { border-top: 1px solid var(--line); }
 .prow > .row { flex: 1; min-width: 0; }
+.pick { flex: none; min-height: 40px; max-width: 165px; padding: 0 30px 0 14px; border-radius: 999px; border: 1px solid var(--line); background: var(--surface) url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='10' height='6' fill='none' stroke='%23888' stroke-width='1.6'%3E%3Cpath d='M1 1l4 4 4-4'/%3E%3C/svg%3E") no-repeat right 12px center; font-size: 16px; font-weight: 600; appearance: none; -webkit-appearance: none; text-overflow: ellipsis; }
+.pick.on { background-color: var(--accent-soft); border-color: var(--accent); }
+.ans { margin-top: 12px; }
+.ans .big { font: 800 30px/1.15 var(--display); overflow-wrap: anywhere; }
+.ans p { margin: 4px 0 0; }
+.ans .bars { margin-top: 14px; }
+.sum { display: flex; flex-wrap: wrap; gap: 4px 16px; margin: 14px 4px 0; font-size: 14px; color: var(--muted); }
+.sum b { color: var(--text); }
+.month .num { float: right; }
+a.bar-row, button.bar-row { display: block; width: 100%; padding: 0; border: 0; background: none; color: inherit; text-align: left; text-decoration: none; cursor: pointer; }
+a.card { color: inherit; text-decoration: none; }
+.cols a.c { color: inherit; text-decoration: none; }
+.qe-h { display: flex; gap: 12px; align-items: center; }
+.qe-h small { display: block; font: 500 13px var(--font); color: var(--muted); margin-top: 2px; }
+.qe-l { font-size: 13px; font-weight: 650; color: var(--muted); margin: 14px 0 8px 2px; }
+.qe-2 { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+.qe-2 .input { min-width: 0; }
+.qe-save { position: sticky; bottom: 0; padding: 10px 0 2px; background: var(--surface); }
+.list > .prow > .row { padding-right: 0; gap: 10px; }
+.list > .prow > .row[href^="#/e/"] + .icon-btn { width: 36px; margin-right: 2px; }
 .prow > .icon-btn { margin-right: 6px; color: var(--muted); }
 
 /* folded extras: the add form and the switches in Settings */

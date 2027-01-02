@@ -2,7 +2,7 @@
 // shortcut sends the picture to the server under this phone's own code, and the app picks it up from there.
 import * as S from './store.js';
 
-const BASE = 'https://hisaab-sync.backinstock.workers.dev/in/';
+export const BASE = 'https://hisaab-sync.backinstock.workers.dev/in/';
 const set = () => S.state.settings;
 
 /** This phone's code, made on first use. */

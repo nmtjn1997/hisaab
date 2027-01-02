@@ -1141,6 +1141,56 @@ t('account: what two phones changed in one group before they met is all kept, wh
   // Deleted here, an older copy there: stays deleted.
   const D = structuredClone(A); Object.assign(D.groups.g, { deleted: true, updatedAt: 50 }); assert.equal(mergeState(structuredClone(A), D).groups.g.deleted, true); assert.equal(mergeState(D, A).groups.g.deleted, true);
 });
+const { analyse, findings, percent } = await import('../js/report.js'), { layout, pdfParts, pdfName, wrap } = await import('../js/pdf.js');
+const rx = (o) => ({ kind: 'expense', date: new Date(2026, 11, 3, 9).getTime(), category: 'food', desc: 'Lunch', ...o, amount: sumVals(o.paid) });
+t('report: totals, days and people add up, and payments are never spending', () => {
+  const at = (d, h = 9) => new Date(2026, 11, d, h).getTime();
+  const a = analyse([rx({ paid: { a: 6000 }, owed: { a: 3000, b: 3000 }, category: 'travel', date: at(3, 23) }), rx({ paid: { b: 3000 }, owed: { a: 1000, b: 2000 }, date: at(4, 0) }), rx({ paid: { b: 1000 }, owed: { b: 1000 }, date: at(4, 23) }), rx({ kind: 'settle', paid: { b: 500 }, owed: { a: 500 }, date: at(9) })], ['a', 'b', 'c'], 2);
+  assert.deepEqual([a.total, a.count, a.perPerson, a.perDay, a.sharing], [10000, 3, 5000, 5000, 2]);
+  assert.deepEqual(a.cats.map(([c, v]) => [c, v.sum, v.n]), [['travel', 6000, 1], ['food', 4000, 2]]); assert.deepEqual(a.byDay.map(([, v]) => [v.sum, v.n]), [[6000, 1], [4000, 2]]); assert.equal(a.byMonth, null);
+  assert.deepEqual(a.people.map((p) => [p.id, p.paid, p.share, p.most?.[0]]), [['a', 6000, 4000, 'travel'], ['b', 4000, 6000, 'travel'], ['c', 0, 0, undefined]]); assert.equal(sumVals(a.people.map((p) => p.paid)), a.total); assert.equal(sumVals(a.people.map((p) => p.share)), a.total); assert.deepEqual(a.paybacks, { n: 1, sum: 500 });
+  const say = { money: (p) => 'R' + p / 100, day: (x) => 'day ' + new Date(x).getDate(), cat: (c) => c, name: (x) => x.toUpperCase() };
+  assert.deepEqual(findings(a, say), ['travel took 60% of the money, R60. Next is food with 40%.', 'The biggest day was day 3: R60 on 1 expense.', 'The biggest expense was Lunch: R60, 60% of the total.', 'A paid the most: R60, 60% of the total.', '1 payment between people, R5 in all, is not counted as spending.']);
+  assert.deepEqual(findings(analyse([], ['a'], 1), say), []); assert.deepEqual(findings(analyse([rx({ paid: { a: 100 }, owed: { a: 100 } })], ['a'], 1), say), ['All of it went on food.']);
+  assert.deepEqual([percent(1, 1000), percent(0, 1000), percent(5, 0), percent(46, 100)], ['under 1%', '0%', '0%', '46%']);
+  const flat = analyse(Array.from({ length: 60 }, (_, i) => rx({ paid: { a: 100 }, owed: { a: 100 }, date: new Date(2026, 9, 1 + i, 12).getTime() })), ['a'], 60); assert.deepEqual(flat.byMonth.map(([, v]) => v.n), [31, 29]);
+});
+const rDoc = (n) => ({ title: 'Goa', sub: 's', made: 'm', facts: ['One fact'], stats: [['Total', '₹1', '']], cats: [{ label: 'Food', sum: 1, value: '₹1', note: '100%' }], spanTitle: 'Days', spans: Array.from({ length: 12 }, (_, i) => ({ label: 'd' + i, sum: i, value: '₹' + i, note: '' })), biggest: [], people: [{ name: 'A', paid: '1', share: '1', balance: '0', sign: 0, most: 'Most on Food' }], peopleNote: 'note', pays: [], rows: Array.from({ length: n }, (_, i) => ({ date: '1 Dec', what: i % 5 ? 'row' + i : 'row' + i + ' with many more words than one line of this column holds', who: 'A, B, C', by: 'A', value: '₹' + i })) });
+t('pdf: every row is there once, on one page, above the page number, under a head of its own', () => {
+  const width = (s, f) => s.length * +f.match(/([\d.]+)px/)[1] * 0.55;
+  for (const n of [0, 1, 17, 18, 19, 20, 21, 22, 23, 24, 150]) {
+    const pages = layout(rDoc(n), width), texts = pages.map((p) => p.filter((i) => i.t !== undefined));
+    assert.deepEqual(texts.flat().map((i) => i.t.match(/^row\d+/)?.[0]).filter(Boolean), Array.from({ length: n }, (_, i) => 'row' + i), n + ' rows');
+    texts.forEach((p, k) => {
+      const foot = p.find((i) => i.t === `Page ${k + 1} of ${pages.length}`), body = p.filter((i) => i.y < foot.y); assert.ok(body.length); assert.ok(body.every((i) => i.y > 0 && i.y < foot.y - 20), 'page ' + k);
+      const first = body.findIndex((i) => /^row/.test(i.t)); if (first >= 0) assert.ok(body.slice(0, first).some((i) => i.t === 'Paid by'), 'head on page ' + k);
+      const title = body.find((i) => i.t === 'All expenses'); if (title) assert.ok(body.some((i) => i.y > title.y && /^row/.test(i.t)), 'a title alone at the end of page ' + k);
+      assert.ok(p.every((i) => (i.right ? i.x - width(i.t, i.font) : i.x) >= 41 && (i.right ? i.x : i.x + width(i.t, i.font)) <= 554), 'inside the margins');
+    });
+  }
+  assert.deepEqual(wrap('aa bb ccccccc', 5, (s) => s.length), ['aa bb', 'ccccc', 'cc']); assert.deepEqual(wrap('', 5, (s) => s.length), ['']);
+  assert.ok(wrap('क्षत्रियक्षत्रिय', 3, (s) => s.length).every((l) => !/^\p{M}/u.test(l)), 'no Hindi sign without its letter');
+});
+t('pdf: the file says where each of its parts starts, and its name fits any phone', () => {
+  const pics = [1, 2, 3].map((n) => ({ bytes: new Uint8Array(1000 * n).fill(200 + n), w: 10, h: 20 })), file = Buffer.concat(pdfParts(pics, 'गोवा ₹').map((p) => (typeof p === 'string' ? Buffer.from(p, 'utf8') : Buffer.from(p)))), s = file.toString('latin1');
+  assert.ok(s.startsWith('%PDF-1.4\n') && s.endsWith('%%EOF\n')); assert.match(s, /\/Count 3 \/Kids \[4 0 R 7 0 R 10 0 R\]/); assert.ok(s.includes('/Title <FEFF0917094B0935093E002020B9>'));
+  const xref = +s.match(/startxref\n(\d+)/)[1], rows = [...s.slice(xref).matchAll(/^(\d{10}) 00000 n $/gm)].map((m) => +m[1]);
+  assert.equal(rows.length, 12); rows.forEach((at, i) => assert.ok(s.startsWith(`${i + 1} 0 obj\n`, at), 'object ' + (i + 1)));
+  for (const m of s.matchAll(/\/Length (\d+) >>\nstream\n/g)) assert.equal(s.slice(m.index + m[0].length + +m[1]).slice(0, 10), '\nendstream');
+  assert.deepEqual(['Goa', 'Goa / Dec: "26"', 'गोवा', '..', ''].map(pdfName), ['Goa report.pdf', 'Goa Dec 26 report.pdf', 'गोवा report.pdf', 'Group report.pdf', 'Group report.pdf']);
+});
+t('questions about expenses get the answer a plain filter gives', async () => {
+  const { ask } = await import('../js/ask.js'), { QUESTIONS, LIFE } = await import('./questions.mjs'), T = await import('./trip.mjs'), wrong = [];
+  for (const [set, pool, c] of [[QUESTIONS, T.expenses, T.ctx], [LIFE, T.life, T.lifeCtx]]) for (const [q, big, n] of set) { const a = ask(pool, q, c); if ((a && a.big) !== big || (n != null && a.list.length !== n)) wrong.push(`${q}: ${a && a.big}, not ${big}`); }
+  assert.ok(QUESTIONS.length + LIFE.length > 450); assert.deepEqual(wrong, []);
+});
+t('the shortcut is offered only as a link that works for anyone', async () => {
+  const { SHORTCUT, shortcutHTML } = await import('../js/shortcut.js');
+  assert.match(SHORTCUT, /^(https:\/\/www\.icloud\.com\/shortcuts\/[0-9a-f]{32})?$/);
+  // A file signed on a Mac opens only for the signer's contacts and holds marks of that Apple account.
+  assert.deepEqual(readdirSync(new URL('../assets/', import.meta.url)).filter((f) => /\.shortcut$/.test(f)), []);
+  assert.doesNotMatch(shortcutHTML({ iphone: true, link: '' }), /target="_blank"/); assert.doesNotMatch(shortcutHTML({ iphone: false }), /copyInbox/);
+});
 const mergeGroupT = await import('../js/merge.js');
 t('merge: a bill file taken off stays off, also after an old phone sends it back', () => {
   const e = (o) => cleanGroup({ name: 'T', nameAt: 1, members: ['a'], people: {}, expenses: { e1: { id: 'e1', amount: 100, by: 'a', createdAt: 1, updatedAt: 5, receiptId: 'photo1', ...o } } });

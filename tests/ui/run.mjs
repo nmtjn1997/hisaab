@@ -9,6 +9,7 @@ import { createRequire } from 'node:module';
 import path from 'node:path';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
+import { execFileSync } from 'node:child_process';
 import { mergeGroup, cleanGroup } from '../../js/merge.js';
 import * as sample from './samples.mjs';
 
@@ -1236,12 +1237,28 @@ for (const dark of [false, true]) t(`share menu: a payment screen becomes an exp
 t('share menu: a form in use is left alone', { ...INBOX, at: '#/add' }, async (h) => {
   const files = ['f1']; await shareServer(h, files); await h.page.evaluate(() => document.dispatchEvent(new Event('visibilitychange'))); await h.tick(3000); assert.deepEqual(files, ['f1']);
 });
-t('share menu: Settings on an iPhone gives the code, and nobody without one asks the server', { at: '#/settings', sr: { ios: true } }, async (h) => {
+t('share menu: Settings on an iPhone opens the steps, which give the code, and nobody without one asks the server', { at: '#/settings', sr: { ios: true } }, async (h) => {
   const seen = await shareServer(h, []); await h.tick(2000); assert.deepEqual(seen, []);
   await h.page.context().grantPermissions(['clipboard-read', 'clipboard-write']);
-  await h.page.getByRole('button', { name: 'Copy my code' }).click(); await h.page.locator('.toast').waitFor();
-  assert.match(await h.page.locator('.toast').innerText(), /Code copied/); assert.match((await h.state()).settings.inbox, /^[0-9a-f]{32}$/);
-  assert.equal(await h.page.evaluate(() => navigator.clipboard.readText()), (await h.state()).settings.inbox);
+  await h.page.getByText('Send pictures to Hisaab').click(); await h.page.waitForSelector('.sc'); const { SHORTCUT } = await import('../../js/shortcut.js'); assert.equal(await h.page.locator('.sc-step').count(), SHORTCUT ? 4 : 6);
+  if (process.env.SHOT) await h.page.screenshot({ path: process.env.SHOT + '/shortcut-nolink.png', fullPage: true });
+  await h.page.getByRole('button', { name: /Copy my (code|address)/ }).click(); await h.page.locator('.toast').waitFor();
+  assert.match(await h.page.locator('.toast').innerText(), /(Code|Address) copied/); assert.match((await h.state()).settings.inbox, /^[0-9a-f]{32}$/);
+  assert.equal(await h.page.evaluate(() => navigator.clipboard.readText()), (SHORTCUT ? '' : 'https://hisaab-sync.backinstock.workers.dev/in/') + (await h.state()).settings.inbox);
+  await h.page.getByText('How to remove it').click(); assert.ok(await h.page.getByText('tap Delete. Your groups').isVisible());
+});
+t('share menu: the steps open the download outside the app, and without one they show how to make it', { at: '#/shortcut', sr: { ios: true } }, async (h) => {
+  const LINK = 'https://www.icloud.com/shortcuts/0123456789abcdef';
+  const { SHORTCUT } = await import('../../js/shortcut.js');
+  await h.page.route(/js\/shortcut\.js/, async (r) => r.fulfill({ contentType: 'text/javascript', body: (await readFile(path.join(ROOT, 'js/shortcut.js'), 'utf8')).replace(/export const SHORTCUT = '.*'/, `export const SHORTCUT = '${LINK}'`) }));
+  if (!SHORTCUT) { assert.match(await h.page.locator('#view').innerText(), /Get Contents of URL/); assert.equal(await h.page.getByText('Get the shortcut', { exact: true }).locator('xpath=self::a').count(), 0); }
+  await h.page.reload(); const a = h.page.getByRole('link', { name: 'Get the shortcut' }); await a.waitFor();
+  assert.deepEqual(await a.evaluate((x) => [x.href, x.target]), [LINK, '_blank']);
+  for (const theme of ['light', 'dark']) { await h.page.setViewportSize({ width: 390, height: 844 }); await h.page.evaluate((x) => { document.documentElement.dataset.theme = x; }, theme); await h.tick(900); await h.page.waitForTimeout(700); assert.ok(await h.page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)); if (process.env.SHOT) await h.page.screenshot({ path: `${process.env.SHOT}/shortcut-${theme}.png`, fullPage: true }); }
+});
+t('share menu: on another phone the steps page says it is for iPhone only, and Settings does not offer it', { at: '#/shortcut' }, async (h) => {
+  assert.match(await h.page.locator('#view').innerText(), /for iPhone only/); assert.equal(await h.page.locator('.sc, [data-act=copyInbox]').count(), 0);
+  await goTo(h, '#/settings'); await h.tick(300); assert.equal(await h.page.locator('a[href="#/shortcut"]').count(), 0);
 });
 t('offline: Retry sends at once, and a lost answer does not make it double', waiting, async (h) => {
   const box = h.page.locator('#wait');
@@ -1484,6 +1501,51 @@ t('report: real dates, my own name, and who got a payment, as friends read it la
   assert.doesNotMatch(text, /\b(Today|You)\b/); assert.ok(text.includes(`${day} to ${day}`)); assert.match(text, /Settlement\s+to Namit\s+Deepak/);
   await h.page.setViewportSize({ width: 375, height: 800 }); assert.ok(await h.page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
 });
+// A trip in dollars: Priya is in Namit's family, Rahul has no family, one payment back.
+const day = (n) => T0 + n * DAY;
+const TRIP = { at: '#/g/g1/report', ready: '.rp', group: { cur: '$', families: { pri1: 'me1' } }, rename: { rah1: 'राहुल शर्मा' }, expenses: {
+  h: { ...exp('h', { me1: 60000 }, { me1: 20000, dee1: 20000, rah1: 20000 }), desc: 'Hotel', category: 'travel' },
+  f: { ...exp('f', { dee1: 30000 }, { pri1: 10000, dee1: 10000, rah1: 10000 }), desc: 'Dinner', date: day(1) },
+  c: { ...exp('c', { rah1: 10000 }, { dee1: 5000, rah1: 5000 }), desc: 'Cab', category: 'travel', date: day(1) },
+  p: { ...exp('p', { dee1: 5000 }, { me1: 5000 }), desc: 'Settlement', kind: 'settle', date: day(2) } } };
+const bigTrip = () => ({ ...TRIP, group: { ...TRIP.group, cur: '₹' }, expenses: { ...TRIP.expenses, ...Object.fromEntries(Array.from({ length: 120 }, (_, i) => ['x' + i, { ...exp('x' + i, { [['me1', 'dee1', 'rah1'][i % 3]]: 12345 + i * 700 }, { me1: 4115 + i * 700, dee1: 4115, rah1: 4115 }), desc: i % 7 ? ['Chai', 'समोसा और चाय', 'Petrol'][i % 3] + ' ' + i : 'A long description that needs more than one line in the table, number ' + i, category: ['food', 'fuel', 'shopping', 'fun'][i % 4], date: day(i % 9) }])) } });
+const savedPDF = async (h) => { const [d] = await Promise.all([h.page.waitForEvent('download'), h.page.getByRole('button', { name: 'Download PDF' }).click()]); return { name: d.suggestedFilename(), file: await d.path() }; };
+t('report: types, days, people and sentences, with a family as one and dollars', TRIP, async (h) => {
+  const x = (await h.page.locator('#view').innerText()).replace(/[ \t\u00a0]+/g, ' ');
+  for (const re of [/Total spent\s+\$1,000/, /Per family or person\s+\$333\.33\s+average for 3/, /Per day\s+\$500\s+over 2 days/, /Expenses\s+3/, /Travel took 70% of the money, \$700\. Next is Food & drinks with 30%/, /The biggest day was \d+ Nov 2023: \$600 on 1 expense\./, /biggest expense was Hotel: \$600, 60% of the total/, /Namit's family paid the most: \$600/, /1 payment between people, \$50 in all, is not counted/,
+    /Namit's family\s+\$600\s+\$300\s+\+\$250\s+Most on Travel: \$200/, /Deepak\s+\$300\s+\$350\s+0/, /राहुल शर्मा\s+\$100\s+\$350\s+-\$250/, /राहुल शर्मा pays Namit's family\s+\$250/, /A family counts as one/]) assert.match(x, re);
+  assert.doesNotMatch(x, /₹|Priya\s+\$/);
+  for (const [theme, n] of [['light', 1], ['dark', 2]]) { await h.page.setViewportSize({ width: 390, height: 844 }); await h.page.evaluate((v) => { document.documentElement.dataset.theme = v; }, theme); await h.tick(900); await h.page.waitForTimeout(700); assert.ok(await h.page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), 'fits'); if (process.env.SHOT) await h.page.screenshot({ path: `${process.env.SHOT}/report-${theme}.png`, fullPage: true }); }
+});
+t('report: the PDF is a real file with every page, and opens in a PDF reader', { ...bigTrip() }, async (h) => {
+  const { name, file } = await savedPDF(h), b = await readFile(file), text = b.toString('latin1');
+  assert.equal(name, 'Goa report.pdf'); assert.equal(text.slice(0, 5), '%PDF-');
+  const n = +text.match(/\/Count (\d+)/)[1]; assert.ok(n > 4 && n < 12, n + ' pages'); assert.equal(text.match(/\/Type \/Page /g).length, n);
+  assert.equal(text.slice(+text.match(/startxref\n(\d+)/)[1]).slice(0, 4), 'xref'); assert.ok(b.length < n * 500000, 'size ' + b.length);
+  if (process.env.SHOT) await fsp.copyFile(file, process.env.SHOT + '/sample.pdf');
+  // Another program's view of the file, where one is installed.
+  let info; try { info = execFileSync('pdfinfo', [file], { encoding: 'utf8' }); } catch (e) { if (e.code !== 'ENOENT') throw e; }
+  if (info) { assert.match(info, new RegExp(`Pages:\\s+${n}\\b`)); assert.match(info, /A4/); assert.match(info, /Title:\s+Goa report/); }
+});
+t('report: Share gives the file to the phone in the tap itself, and a closed menu is no error', TRIP, async (h) => {
+  await h.page.evaluate(() => { window.shared = []; navigator.canShare = (d) => !!d.files; navigator.share = async (d) => { window.shared.push([d.files[0].name, d.files[0].type, d.files[0].size > 9000, navigator.userActivation.isActive]); throw new DOMException('closed', 'AbortError'); }; });
+  await until(h, async () => { await h.page.getByRole('button', { name: 'Share', exact: true }).click(); return h.page.evaluate(() => window.shared.length); }, 300);
+  assert.deepEqual(await h.page.evaluate(() => window.shared[0]), ['Goa report.pdf', 'application/pdf', true, true]); assert.doesNotMatch((await h.page.locator('.toast').allInnerTexts()).join(), /wrong|Saved/);
+});
+t('report: a tap before the file is ready gets a second tap, and a phone that cannot share files saves it', TRIP, async (h) => {
+  await h.page.evaluate(() => { window.shared = []; navigator.canShare = () => true; navigator.share = async (d) => { window.shared.push(d.files[0].name); }; const P = HTMLCanvasElement.prototype, real = P.toBlob; P.toBlob = function (ok, ...a) { window.go = () => { P.toBlob = real; real.call(this, ok, ...a); }; }; });
+  await h.page.evaluate(() => import('./js/store.js').then((S) => { S.upsertExpense({ id: 'c', desc: 'Taxi' }); S.flush(); location.hash = '#/g/g1'; })); await h.tick(300); await goTo(h, '#/g/g1/report');
+  await h.page.getByRole('button', { name: 'Share', exact: true }).click(); await until(h, () => h.page.evaluate(() => !!window.go)); assert.equal(await h.page.evaluate(() => window.shared.length), 0);
+  await h.page.evaluate(() => window.go()); const again = h.page.locator('.toast button'); await again.waitFor(); await again.click(); assert.deepEqual(await h.page.evaluate(() => window.shared), ['Goa report.pdf']);
+  await h.page.evaluate(() => { navigator.canShare = () => false; }); const [d] = await Promise.all([h.page.waitForEvent('download'), h.page.getByRole('button', { name: 'Share', exact: true }).click()]); assert.equal(d.suggestedFilename(), 'Goa report.pdf');
+});
+t('report: Insights leads to it, and it opens and makes its PDF without internet', { ...TRIP, at: '#/g/g1/insights', ready: '#nav a', sw: true }, async (h) => {
+  await h.page.evaluate(async () => { await navigator.serviceWorker.register('sw.js'); await navigator.serviceWorker.ready; }); await h.page.reload(); assert.equal(await h.page.evaluate(() => !!navigator.serviceWorker.controller), true);
+  await h.page.context().setOffline(true); await h.page.reload();
+  await h.page.getByText('Full report').click(); await h.page.waitForSelector('.rp'); await h.tick(3000); assert.equal((await savedPDF(h)).name, 'Goa report.pdf');
+  await goTo(h, '#/shortcut'); await h.tick(300); assert.match(await h.page.locator('#view').innerText(), /Share a picture/);
+});
+t('report: a group with nothing in it says so', { at: '#/g/g1/report', ready: '#view .empty' }, async (h) => { assert.match(await h.page.locator('#view').innerText(), /Nothing to report yet/); assert.equal(await h.page.locator('[data-act=reportSave]').count(), 0); });
 t('balance picture: both names of a payment, everyone, and no text over another', { at: '#/g/g1' }, async (h) => {
   const said = await h.page.evaluate(async () => {
     const out = [], P = CanvasRenderingContext2D.prototype, real = P.fillText; P.fillText = function (s, x, y) { const w = this.measureText(s).width; out.push({ s, y, l: this.textAlign === 'right' ? x - w : this.textAlign === 'center' ? x - w / 2 : x, r: this.textAlign === 'right' ? x : x + w, h: this.canvas.height }); return real.apply(this, arguments); };
@@ -1917,6 +1979,56 @@ for (const [kind, text] of [['typed by hand', ''], ['spoken', 'lunch 1200']]) t(
 
 // PART=1/2 runs every second case, PART=2/2 the others, so two halves can run at the same time.
 if (process.env.PART) { const [k, n] = process.env.PART.split('/').map(Number); jobs.splice(0, jobs.length, ...jobs.filter((_, i) => i % n === k - 1)); }
+// ---------- quick edit, the way back, all expenses ----------
+const bills = (n = 120) => Object.fromEntries(Array.from({ length: n }, (_, i) => { const id = 'x' + String(i).padStart(3, '0'), a = 10000 + i * 100; return [id, { ...exp(id, { [i % 2 ? 'dee1' : 'me1']: a }, { me1: a / 2, dee1: a / 2 }), desc: `Bill ${i}`, category: i % 3 ? 'food' : 'travel', date: Date.now() - i * 864e5 / 3, createdAt: T0 + i, split: { mode: 'equal', parts: { me1: 1, dee1: 1 } } }]; }));
+// The test clock stands still between ticks, so the pages get their frames one by one.
+const frames = async (h) => { for (let i = 0; i < 8; i++) { await h.tick(90); await h.page.waitForTimeout(50); } };
+const topOf = (h, id) => h.page.locator(`a.row[href="#/e/${id}"]`).evaluate((a) => Math.round(a.getBoundingClientRect().top));
+const scrollToRow = async (h, id) => { for (let i = 0; i < 4; i++) { await h.page.locator(`a.row[href="#/e/${id}"]`).evaluate((a) => a.scrollIntoView({ block: 'center' })); await h.page.waitForTimeout(80); } };
+t('edit: the three dots change type, payer and amount without leaving the search', { at: '#/search?q=Bill', expenses: bills() }, async (h) => {
+  await scrollToRow(h, 'x030'); const was = await topOf(h, 'x030');
+  await h.page.getByLabel('Change Bill 30', { exact: true }).click(); await h.page.waitForSelector('#qe');
+  await h.page.locator('#qe [data-c=fun]').click(); await h.page.locator('#qe [data-p=pri1]').click(); await h.page.locator('#qe [name=amt]').fill('1,000'); await h.page.locator('#qe [data-i=pri1]').click(); await h.page.locator('#qe [type=submit]').click(); await h.tick(400);
+  const e = (await h.state()).expenses.x030;
+  assert.deepEqual([e.category, e.paid, e.amount, Object.values(e.owed).reduce((a, b) => a + b), Object.keys(e.owed).length], ['fun', { pri1: 100000 }, 100000, 100000, 3]);
+  assert.match(await h.page.evaluate(() => location.hash), /search\?q=Bill/); await h.page.waitForTimeout(150); assert.ok(Math.abs(await topOf(h, 'x030') - was) < 4, 'the row stayed where it was');
+  await h.page.getByText('Undo').click(); await h.tick(400); const u = (await h.state()).expenses.x030; assert.deepEqual([u.category, u.paid, u.amount], ['travel', { me1: 13000 }, 13000]);
+});
+t('edit: a wrong amount and nobody to split with are refused, somebody else\'s expense only opens', { at: '#/g/g1', member: 'dee1', live: true, expenses: { a1: { ...bills(1).x000, id: 'a1' }, b1: { ...bills(1).x000, id: 'b1', desc: 'Theirs', by: 'dee1' } }, group: { live: { key: 'k'.repeat(32), me: { pid: 'me1', admin: false }, admins: ['dee1'] } } }, async (h) => {
+  await h.page.getByLabel('Change Bill 0').click(); await h.page.locator('#qe [name=amt]').fill(''); await h.page.locator('#qe [type=submit]').click(); assert.match(await h.page.locator('#qerr').innerText(), /Type an amount/);
+  await h.page.locator('#qe [name=amt]').fill('50'); for (const k of ['me1', 'dee1']) await h.page.locator(`#qe [data-i=${k}]`).click(); await h.page.locator('#qe [type=submit]').click(); assert.match(await h.page.locator('#qerr').innerText(), /at least one/);
+  await h.page.keyboard.press('Escape'); await h.page.getByLabel('Change Theirs').click(); await h.page.locator('.sheet [data-open]').waitFor(); assert.equal(await h.page.locator('#qe').count(), 0);
+});
+for (const [where, at] of [['a group', '#/g/g1'], ['the search', '#/search?q=Bill'], ['all expenses', '#/all?s=old']]) t(`edit: after Edit everything and after Open, Back shows ${where} at the same place`, { at, expenses: bills() }, async (h) => {
+  await h.page.setViewportSize({ width: 390, height: 800 }); await scrollToRow(h, 'x040'); const was = await topOf(h, 'x040');
+  await h.page.getByLabel('Change Bill 40', { exact: true }).click(); await h.page.locator('.sheet [data-full]').click(); await h.page.waitForSelector('#desc'); await h.page.locator('#desc').fill('Bill 40 new'); await h.page.locator('#save').click();
+  await h.page.waitForFunction((x) => location.hash.startsWith(x.split('?')[0]), at); await frames(h);
+  assert.ok(Math.abs(await topOf(h, 'x040') - was) < 4, `saved: ${await topOf(h, 'x040')}, was ${was}`);
+  await h.page.locator('a.row[href="#/e/x040"]').click(); await h.page.getByLabel('Edit', { exact: true }).click(); await h.page.waitForSelector('#desc'); await h.page.locator('#desc').fill('Bill 40 again'); await h.page.locator('#save').click();
+  await h.page.waitForFunction(() => location.hash.startsWith('#/e/x040')); await h.tick(600); await h.page.waitForTimeout(300); await h.page.locator('[data-back]').click();
+  await h.page.waitForFunction((x) => location.hash.startsWith(x.split('?')[0]), at); await frames(h);
+  assert.ok(Math.abs(await topOf(h, 'x040') - was) < 4, `opened: ${await topOf(h, 'x040')}, was ${was}`); assert.match(await h.page.locator('a.row[href="#/e/x040"]').innerText(), /again/);
+});
+t('all: a bar in Insights opens that type, dearest first, and Back returns', { at: '#/stats', expenses: bills() }, async (h) => {
+  await h.page.locator('a.bar-row', { hasText: 'Travel' }).click(); await h.page.waitForSelector('#aq'); await h.tick(300);
+  assert.equal(await h.page.evaluate(() => location.hash), '#/all?c=travel&s=high'); assert.equal(await h.page.locator('#ares a.row').count(), 40);
+  const v = (await h.page.locator('#ares .end .v').allInnerTexts()).map((x) => +x.replace(/[^\d.]/g, '')); assert.deepEqual(v, v.slice().sort((a, b) => b - a)); assert.equal(v[0], 217);
+  await h.page.locator('[data-back]').click(); await h.page.waitForSelector('a.bar-row'); assert.match(await h.page.evaluate(() => location.hash), /stats/);
+});
+t('all: sort, dates, person, price and clear work together', { at: '#/all?g=g1', expenses: bills() }, async (h) => {
+  const n = () => h.page.locator('#ares a.row').count(), set = async (k, v) => { await h.page.locator(`[data-f="${k}"]`).selectOption(v); await h.tick(250); };
+  assert.equal(await n(), 120); await set('w', 'd2'); const d2 = await n(); assert.ok(d2 >= 3 && d2 <= 6, String(d2)); await set('who', 'p:me1'); assert.ok(await n() < d2); await set('w', ''); assert.equal(await n(), 60);
+  await set('price', '500-2000'); assert.equal(await n(), 0); await set('price', '0-500'); assert.equal(await n(), 60); await set('s', 'low'); assert.match(await h.page.locator('#ares a.row').first().innerText(), /Bill 0/);
+  await h.page.locator('[data-clear]').click(); await h.tick(250); assert.equal(await n(), 120); assert.equal(await h.page.evaluate(() => location.hash), '#/all');
+  await set('w', 'pick'); await h.page.locator('[data-f=from]').fill(new Date(Date.now() - 864e5 * 400).toISOString().slice(0, 10)); await h.page.locator('[data-f=to]').fill(new Date(Date.now() - 864e5 * 200).toISOString().slice(0, 10)); await h.tick(250); assert.equal(await n(), 0); assert.match(await h.page.locator('#ares').innerText(), /No expenses here/);
+});
+t('all: a question gets its answer, other words search, and the answer leads on', { at: '#/all', expenses: bills() }, async (h) => {
+  const say = async (q) => { await h.page.locator('#aq').fill(q); await h.tick(400); return h.page.locator('#ares').innerText(); };
+  assert.match(await say('how much on travel'), /₹6,340[\s\S]*40 expenses/); assert.match(await say('who paid the most'), /Deepak[\s\S]*paid ₹9,600/); assert.match(await say('Bill 77'), /Bill 77/); assert.match(await say('unicorn'), /Nothing for/);
+  assert.match(await say('where did the money go'), /Food and drinks/); await h.page.locator('[data-fc=food]').click(); await h.tick(250); assert.equal(await h.page.locator('#ares a.row').count(), 80); assert.equal(await h.page.locator('[data-f=c]').inputValue(), 'food');
+  await goTo(h, '#/search?q=' + encodeURIComponent('how much on travel')); assert.match(await h.page.locator('#sres').innerText(), /₹6,340/); await h.page.getByText('Sort and filter these').click(); await h.page.waitForSelector('#aq'); assert.equal(await h.page.locator('#aq').inputValue(), 'how much on travel');
+});
+
 // Each case has its own browser context, so four at a time do not see each other.
 await Promise.all(Array.from({ length: +process.env.PAGES || 3 }, async () => { while (jobs.length) await jobs.shift()(); }));
 await browser.close(); srv.close();
