@@ -109,6 +109,25 @@ export function sig(gid) {
 let devId;
 const device = () => (devId ||= (() => { try { let d = localStorage.getItem('hisaab:dev'); if (!d) { d = newKey().slice(0, 16); localStorage.setItem('hisaab:dev', d); } return d; } catch { return 'unknown-device'; } })());
 
+/**
+ * Entries of a group the server does not have yet, in the version this phone holds. `live.got` is
+ * {id: updatedAt} as the server last sent it. Without it (never synced since it exists) the time decides.
+ */
+export function unsent(gid) {
+  const st = S.state, l = st.groups[gid]?.live;
+  if (!l?.key || (!l.got && sig(gid) === l.sig)) return [];
+  const late = (x) => x.gid === gid && (l.got ? l.got[x.id] !== (x.updatedAt || 0) : (x.updatedAt || 0) > (l.syncedAt || 0));
+  return [...Object.values(st.expenses).filter(late), ...Object.values(st.comments || {}).filter(late)].map((x) => x.id);
+}
+/** This phone holds something the group has not taken: an entry, a name, a setting or a role. */
+export const hasUnsent = (gid) => { const l = S.state.groups[gid]?.live; return !!l?.key && (!!l.pendingRoles || !!l.ask || sig(gid) !== l.sig); };
+export const REPLACED = 'This live link was replaced';
+// A weak network can leave a request hanging for minutes, and nothing else is sent meanwhile.
+const limited = async (ms, url, o) => { const c = new AbortController(), t = setTimeout(() => c.abort(), ms); try { const r = await fetch(url, { ...o, signal: c.signal }), body = await r.text(); return { status: r.status, ok: r.ok, json: () => JSON.parse(body) }; } finally { clearTimeout(t); } };
+let onDone = () => {};
+/** Called after every sync with (gid, ok). */
+export const watch = (fn) => { onDone = fn; };
+
 const inflight = new Map(), again = new Set();
 /**
  * Push + pull one live group. Resolves to {ok, changed} and never throws.
@@ -127,9 +146,9 @@ export function sync(gid, { push = true } = {}) {
       const roles = g.live.pendingRoles || null;
       push = push === 'force' || !!roles || (push && sent !== g.live.sig);
       const body = JSON.stringify({ ...(push ? { data: payload(gid) } : {}), ...(roles ? { roles } : {}), ...(g.live.ask ? { ask: toRemote(g)(g.live.ask) } : {}), ...(typeof S.state.settings.push === 'string' ? { push: g.deleted ? '' : S.state.settings.push } : {}), histSince: g.live.histSeq || 0 });
-      const r = await fetch(API + gid, { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Key': g.live.key, 'X-Device': device(), 'X-Me': toRemote(g)(S.state.me) }, body });
+      const r = await limited(30000, API + gid, { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Key': g.live.key, 'X-Device': device(), 'X-Me': toRemote(g)(S.state.me) }, body });
       if (r.status === 429) { again.add(gid); wait = 3000; return { ok: false, error: 'Busy, will retry' }; }
-      if (r.status === 403) { g.live.error = 'This live link was replaced'; S.save(); return { ok: false, error: g.live.error }; }
+      if (r.status === 403) { g.live.error = REPLACED; S.save(); return { ok: false, error: g.live.error }; }
       if (!r.ok) throw new Error('HTTP ' + r.status);
       const { data, hist, roles: rr, denied } = await r.json();
       if (roles) delete g.live.pendingRoles;
@@ -144,6 +163,7 @@ export function sync(gid, { push = true } = {}) {
       const refused = revertDenied(gid, data, denied);
       const changed = apply(gid, data) + applyHistory(gid, hist) + refused + (was !== seen() ? 1 : 0);
       if (refused) g.live.denied = { n: refused, at: Date.now() };
+      g.live.got = Object.fromEntries([...Object.values(data.expenses || {}), ...Object.values(data.comments || {})].map((x) => [x.id, x.updatedAt || 0]));
       if (push) g.live.sig = sent;
       if (sig(gid) !== g.live.sig) again.add(gid); // something changed while we were away
       g.live.syncedAt = Date.now();
@@ -156,6 +176,7 @@ export function sync(gid, { push = true } = {}) {
     } finally {
       inflight.delete(gid);
       if (again.delete(gid)) setTimeout(() => sync(gid), wait);
+      onDone(gid, !g.live?.error);
     }
   })();
   inflight.set(gid, p);
@@ -217,7 +238,7 @@ export async function uploadPhoto(gid, rid, blob) {
   const g = S.state.groups[gid];
   if (!g?.live?.key || !blob) return false;
   try {
-    const r = await fetch(`${API}${gid}/photo/${rid}`, { method: 'PUT', headers: { 'Content-Type': blob.type || 'image/jpeg', 'X-Key': g.live.key }, body: blob });
+    const r = await limited(120000, `${API}${gid}/photo/${rid}`, { method: 'PUT', headers: { 'Content-Type': blob.type || 'image/jpeg', 'X-Key': g.live.key }, body: blob });
     return r.ok;
   } catch { return false; }
 }

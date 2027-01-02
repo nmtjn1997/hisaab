@@ -212,7 +212,7 @@ function expenseRowIn(e, showGroup) {
   return `<a class="row" href="#/e/${e.id}" ${flag('swipe') && !e.deleted && canEditExp(e) ? `data-swipe="exp ${e.id}"` : ''}>
     <div class="datebox"><b>${d.getDate()}</b><span>${MON[d.getMonth()]}</span></div>
     <span class="cat ${e.kind === 'settle' ? 'settle' : ''}">${e.kind === 'settle' ? icon('swap') : expIcon(e)}</span>
-    <div class="main"><div class="t">${esc(e.desc)}${e.repeat && !e.repeat.until || e.repeatOf ? ` <span class="faint" title="Repeats">${icon('repeat', 'sm')}</span>` : ''}</div><div class="s">${esc(im.s)}${showGroup && g ? ' · ' + esc(g.name) : ''}</div></div>
+    <div class="main"><div class="t">${esc(e.desc)}${e.repeat && !e.repeat.until || e.repeatOf ? ` <span class="faint" title="Repeats">${icon('repeat', 'sm')}</span>` : ''}</div><div class="s">${g?.live?.key ? `<span class="wait" data-wait="${e.id}" title="Not sent yet" ${unsentNow(e.gid).has(e.id) ? '' : 'hidden'}>${icon('clock', 'sm')} Waiting · </span>` : ''}${esc(im.s)}${showGroup && g ? ' · ' + esc(g.name) : ''}</div></div>
     <div class="end ${im.cls}"><div class="k">${im.k}</div><div class="v">${im.v}</div></div></a>`;
 }
 function netLabel(n, settled = 'settled up', c = viewCur || cur()) {
@@ -335,6 +335,10 @@ const VOICE_HELP = {
   unsupported: ['Voice is not available on this device', 'Type it, or use the mic key on your keyboard.'],
   stuck: ['The microphone did not start', 'Another app or tab may be using it. Close it and try again.'],
 };
+// An iPhone's microphone can come up dead. Asking for it directly and giving it back wakes it.
+const APPLE = /apple/i.test(navigator.vendor || '');
+const wakeMic = () => Promise.race([navigator.mediaDevices?.getUserMedia({ audio: true }).then((s) => s.getTracks().forEach((t) => t.stop())), new Promise((ok) => setTimeout(ok, 3000))]);
+if (APPLE) VOICE_HELP.silent[1] = 'Speak after the circle starts to move. If it happens again, tap Type instead and use the mic key on the keyboard.';
 let closeVoice = null;
 // Voice: listens through pauses. Stops soon after the last word once everything is said, waits
 // longer while the amount is missing, and always on Done. The clock runs only while the mic is on.
@@ -426,7 +430,7 @@ function listen(onText, gid, opts = {}) {
       pills.innerHTML = `<div class="pills">${res.map((it, i) => `<span class="pl ${done[i] ? 'ok' : 'as'}"><span>${esc(it.name)}</span> <b>${done[i] ? esc(it.who.map((w) => S.firstName(w)).join(', ')) : 'everyone?'}</b></span>`).join('')}${about?.slots.paid === 'ok' ? `<span class="pl ok"><span>Paid by</span> <b>${esc(Object.keys(about.paid).map((w) => about.newNames.find((n) => n.id === w)?.name || S.firstName(w)).join(', '))}</b></span>` : ''}${about?.slots.amount === 'ok' ? `<span class="pl ok"><span>Amount</span> <b>${money(about.amount)}</b></span>` : ''}</div>`;
       const left = res.filter((_, i) => !done[i]).map((it) => it.name);
       hint.innerHTML = all ? askHTML({}, 'Done') : `<div class="ask">${icon('sparkle', 'sm')}<span>${left.length === res.length ? 'Say who had what: “pizza Deepak, beer me and Rahul, rest everyone”.' : `Still open: ${esc(left.slice(0, 3).join(', '))}${left.length > 3 ? '…' : ''}. Say who had them, or “rest everyone”.`}</span></div>`;
-      return finishIn(!said ? 9000 : all ? 1800 : 4500);
+      return finishIn(!said ? (APPLE ? 15000 : 9000) : all ? 1800 : 4500);
     }
     let extra = false;
     const d = said && !opts.live ? check(said) : null;
@@ -442,7 +446,7 @@ function listen(onText, gid, opts = {}) {
       pills.innerHTML = checklist({ slots: { what: 'assumed', amount: 'missing', paid: 'assumed', who: 'assumed', split: 'assumed' }, paid: { [st().me]: 0 }, owedIds: g ? unitsOf(g, members) : members, split: { mode: 'equal', parts: {} }, desc: '', nameOf: S.pname, gid: g }).html;
     }
     // Everything said: stop quickly. Amount known: normal pause. Amount missing: give time to say it.
-    finishIn(!said ? 9000 : c?.allGreen && !extra && !draft?.id ? 1800 : c?.ready ? (flag('voiceQuickStop') ? 2500 : 3500) : 6500);
+    finishIn(!said ? (APPLE ? 15000 : 9000) : c?.allGreen && !extra && !draft?.id ? 1800 : c?.ready ? (flag('voiceQuickStop') ? 2500 : 3500) : 6500);
   };
   const begin = () => {
     clearTimeout(timer); ending = false;
@@ -453,7 +457,7 @@ function listen(onText, gid, opts = {}) {
     ov.querySelector('[data-d]').onclick = () => (voice?.text() ? voice.stop() : cancel());
     ov.querySelector('[data-d]').focus();
     const v = createVoice({
-      SR, score, lang: flag('voiceHindi') ? 'hi-IN' : 'en-IN',
+      SR, score, ...(APPLE ? { deaf: 4000, wake: wakeMic } : {}), lang: flag('voiceHindi') ? 'hi-IN' : 'en-IN',
       onText: () => { if (voice === v) update(); },
       onState: (s, why) => {
         if (voice !== v) return;
@@ -614,6 +618,32 @@ function schedulePush() {
     }
   }, 1200);
 }
+// What could not be sent is tried again by itself: soon at first, then once a minute, for as long as the
+// app is open. Coming back online, opening the app or a tap on Retry starts again from the short waits.
+// Sending twice is safe: every entry has its own id and version, so the server keeps one.
+const WAITS = [3, 5, 10, 20, 40, 60];
+const shared = () => Object.values(st().groups).filter((g) => g.live?.key && !g.deleted && g.live.error !== Sync.REPLACED);
+const owing = () => shared().filter((g) => g.live.error || Sync.hasUnsent(g.id));
+let retryT = null, tries = 0;
+async function sendNow() {
+  clearTimeout(retryT); retryT = null;
+  const list = owing();
+  flushPhotos();
+  const done = await Promise.all(list.map((g) => Sync.sync(g.id, { push: Sync.hasUnsent(g.id) })));
+  done.forEach((r, i) => { if (r.changed) refreshIfShowing(list[i].id); });
+  showFresh();
+}
+function retryLater() {
+  if (retryT || document.visibilityState !== 'visible') return;
+  retryT = setTimeout(sendNow, WAITS[Math.min(tries++, WAITS.length - 1)] * 1000);
+}
+function retryFresh() { tries = fileTries = 0; sendNow(); }
+Sync.watch((gid, ok) => {
+  delete sentAt[gid];
+  if (!ok) { if (st().groups[gid]?.live?.error !== Sync.REPLACED) retryLater(); }
+  else if (!owing().length) { tries = 0; clearTimeout(retryT); retryT = null; }
+  showFresh();
+});
 function refreshIfShowing(gid) {
   const l = st().groups[gid]?.live;
   if (l?.denied && Date.now() - l.denied.at < 10000) { toast(`${ADMIN_ONLY}: only admins can change other people's entries or the group. Your change was undone.`, { ms: 6000 }); delete l.denied; }
@@ -641,7 +671,25 @@ function freshText(gid) {
   return at ? `Updated ${secsAgo(at)}` : 'Not updated yet';
 }
 const freshHTML = (gid) => `<button class="tag fresh" data-act="reload" data-g="${gid || ''}" aria-label="Reload">${icon('reload', 'sm')}<span id="fresh" data-g="${gid || ''}"></span></button>`;
+/** "2 entries are on this phone only…" with Retry, once sending has failed. Under the head of Home and of a group. */
+const waitHTML = (gid) => `<div id="wait" class="note warn" data-g="${gid || ''}" role="status" style="margin-top:14px;align-items:center" hidden>${icon('clock', 'sm')}<span style="flex:1"></span><button class="btn sm" data-act="retrySend">Retry</button></div>`;
+function showWaiting() {
+  for (const el of document.querySelectorAll('[data-wait]')) { const e = st().expenses[el.dataset.wait]; el.hidden = !e || !unsentNow(e.gid).has(e.id); }
+  const box = $('#wait');
+  if (!box) return;
+  const list = shared().filter((g) => (!box.dataset.g || g.id === box.dataset.g) && g.live.error && (unsentNow(g.id).size || Sync.hasUnsent(g.id)));
+  const n = list.reduce((s, g) => s + unsentNow(g.id).size, 0);
+  box.hidden = !list.length;
+  if (!list.length) return;
+  const text = `${n === 1 ? '1 entry is' : n ? `${n} entries are` : 'Your change is'} saved on this phone and not sent yet. ${n > 1 ? 'They go' : 'It goes'} by itself when the internet is back.`.replace('They go by itself', 'They go by themselves');
+  if (box.children[1].textContent !== text) box.children[1].textContent = text;
+  box.lastChild.disabled = loading;
+}
+let sentAt = {};
+/** The unsent ids of a group, counted at most once a second however many rows ask. */
+function unsentNow(gid) { const c = sentAt[gid]; return c && Date.now() - c.at < 1000 && Date.now() >= c.at ? c.ids : (sentAt[gid] = { at: Date.now(), ids: new Set(Sync.unsent(gid)) }).ids; }
 function showFresh() {
+  showWaiting();
   const el = $('#fresh');
   if (!el || (el.dataset.g && !st().groups[el.dataset.g]?.live)) return;
   const text = freshText(el.dataset.g);
@@ -655,9 +703,10 @@ async function reload(gid) {
   const list = gid ? [st().groups[gid]].filter((g) => g?.live?.key) : liveGroups();
   if (loading) return;
   if (!list.length) return toast(gid ? 'This group is only on this phone, so there is nothing newer to load' : 'Your groups are only on this phone, so there is nothing newer to load');
+  tries = 0;
   loading = true; showFresh();
   const done = await Promise.all(list.map((g) => Sync.sync(g.id, { push: liveSig(g.id) !== g.live.sig })));
-  loading = false;
+  loading = false; sentAt = {};
   done.forEach((r, i) => { if (r.changed) refreshIfShowing(list[i].id); });
   const failed = list.filter((g, i) => !done[i].ok);
   toast(!failed.length ? 'Up to date' : failed[0].live.error === 'Offline' ? 'You are offline. Showing what this phone has.' : `Could not update ${failed.map((g) => g.name).join(', ')}. Try again.`);
@@ -687,8 +736,10 @@ async function reload(gid) {
   }, { passive: true });
   addEventListener('touchend', () => end(true)); addEventListener('touchcancel', () => end());
 }
+document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') { tries = 0; clearTimeout(retryT); retryT = null; flushPhotos(); } });
 document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') Object.values(st().groups).filter((g) => g.live?.key && !g.deleted).forEach((g) => Sync.sync(g.id, { push: liveSig(g.id) !== g.live.sig }).then((r) => { if (r.changed) refreshIfShowing(g.id); showFresh(); })); });
-addEventListener('online', schedulePush);
+addEventListener('online', () => { retryFresh(); Acc.schedulePush(); });
+addEventListener('offline', () => { for (const g of shared()) g.live.error = 'Offline'; showFresh(); });
 
 S.onChange((why) => {
   if (!why) schedulePush();
@@ -816,6 +867,7 @@ function viewHome() {
       ${Object.entries(otherNets()).map(([c, n]) => { const v = Object.values(n).reduce((x, y) => x + y, 0); return v ? `<div class="small muted" style="margin-top:6px">Plus ${v > 0 ? 'you get' : 'you owe'} <b class="${v > 0 ? 'pos' : 'neg'}">${esc(fmt(Math.abs(v), c))}</b> in ${esc(c.trim())} groups</div>` : ''; }).join('')}
       <div class="row2"><div class="pill"><span>You get</span><b class="pos" data-count="${get}">${money(get)}</b></div><div class="pill"><span>You pay</span><b class="neg" data-count="${pay}">${money(pay)}</b></div></div>
     </section>
+    ${liveGroups().length ? waitHTML('') : ''}
     ${needsBackup() ? `<div class="note warn" style="margin-top:14px;align-items:center">${icon('download', 'sm')}<span style="flex:1">Your data lives only on this phone. Save a backup now and then.</span><button class="btn sm" data-act="export">Back up</button></div>` : ''}
     ${nudgeCard()}
     ${quickBar('')}
@@ -958,6 +1010,7 @@ function viewGroup(gid, tab = 'expenses') {
         ${budgetHTML(g, total)}
         ${g.live?.key ? `<div style="margin-top:12px;display:flex;gap:8px;align-items:center">${freshHTML(gid)}<span class="faint small">Everyone with the link sees changes</span></div>` : ''}
       </section>
+      ${g.live?.key ? waitHTML(gid) : ''}
       <nav class="seg" style="margin-top:14px" aria-label="Group sections">${tabs.map(([k, l]) => `<a href="#/g/${gid}${k === 'expenses' ? '' : '/' + k}" ${tab === k ? 'aria-current="page"' : ''}>${l}</a>`).join('')}</nav>
       ${body}`,
     mount(v) {
@@ -2554,10 +2607,10 @@ function queuePhoto(gid, rid) {
   S.save();
   setTimeout(flushPhotos, 1500);
 }
-let flushing = false;
+let flushing = false, fileTries = 0;
 async function flushPhotos() {
   const q = st().settings.photoQueue || [];
-  if (flushing || !q.length || !navigator.onLine) return;
+  if (flushing || !q.length) return;
   flushing = true;
   try {
     for (const item of [...q]) {
@@ -2566,9 +2619,10 @@ async function flushPhotos() {
       if (ok) st().settings.photoQueue = (st().settings.photoQueue || []).filter((x) => x.rid !== item.rid);
     }
     S.save();
+    if (!st().settings.photoQueue?.length) fileTries = 0;
+    else if (fileTries++ < 5) setTimeout(flushPhotos, 60000); // then again when the app is opened or back online
   } finally { flushing = false; }
 }
-addEventListener('online', () => flushPhotos());
 
 /** An admin has said whose family these people are in, so their question is over. */
 function answered(gid, ids = Object.keys(st().groups[gid].live?.asks || {})) {
@@ -2909,6 +2963,7 @@ const ACT = {
   },
   copyJoin: async () => { try { await navigator.clipboard.writeText(location.href); toast('Link copied. Open Hisaab from your Home Screen and tap Open a group link.', { ms: 8000 }); } catch { toast('Could not copy. Copy the address at the bottom of Safari.'); } },
   reload: (b) => reload(b.dataset.g),
+  retrySend: () => { flushPhotos(); reload($('#wait')?.dataset.g); },
   openLink: () => linkSheet(),
   notifyBill: (b) => {
     const e = st().expenses[b.dataset.id];
@@ -3189,6 +3244,7 @@ $('#skip')?.addEventListener('click', () => $('#view').focus());
 applyTheme();
 FX.initRipple();
 setTimeout(flushPhotos, 4000);
+setTimeout(() => { if (st().me && owing().length) retryFresh(); }, 1500);
 initTelemetry(() => flag('telemetry'));
 track('open');
 loadFlagDefaults().then(() => { render(); if (st().me) runRepeats(); });

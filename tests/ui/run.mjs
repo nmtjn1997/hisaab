@@ -36,19 +36,22 @@ const exp = (id, paid, owed) => ({ id, gid: 'g1', kind: 'expense', desc: 'Lunch'
 // Scripted engine: the test decides when permission is granted and what is heard.
 const fakeSR = (opt) => {
   window.__sr = { all: [], starts: 0, live: 0, opt };
+  // An iPhone lets go of the microphone a moment after a session ends; one started before that hears nothing.
+  if (opt.ios) Object.defineProperty(navigator, 'vendor', { get: () => 'Apple Computer, Inc.' });
   class SR extends EventTarget {
     start() {
       const S = window.__sr;
       if (this.on) throw new DOMException('already started', 'InvalidStateError');
-      this.on = true; S.starts++; S.live++; S.all.push(this); S.cur = this;
+      this.on = true; S.starts++; S.live++; this.deaf = (opt.ios && S.live > 1) || S.starts <= (opt.deaf || 0); S.all.push(this); S.cur = this;
       if (opt.error) setTimeout(() => { this.onerror?.({ error: opt.error }); this.fin(); }, 5);
       else if (!opt.ask) setTimeout(() => this.begin(), 5);
     }
     begin() { this.onstart?.({}); this.onaudiostart?.({}); }
     fin() { if (!this.on) return; this.on = false; window.__sr.live--; this.onend?.({}); }
     stop() { window.__sr.stops = (window.__sr.stops || 0) + 1; if (opt.lateFinal) setTimeout(() => { this.say([[opt.lateFinal, true]]); this.fin(); }, 700); else setTimeout(() => this.fin(), 20); }
-    abort() { this.fin(); }
+    abort() { if (opt.ios) setTimeout(() => this.fin(), 400); else this.fin(); }
     say(list, from = 0) {
+      if (this.deaf) return;
       const results = list.map(([t, f]) => Object.assign([].concat(t).map((x) => ({ transcript: x, confidence: 0.9 })), { isFinal: f }));
       this.onresult?.({ resultIndex: from, results });
     }
@@ -84,13 +87,15 @@ const jobs = [];
 const t = (name, o, fn) => { if (!only || name.includes(only)) jobs.push(() => run(name, o, fn)); };
 async function run(name, o, fn) {
   const ctx = await browser.newContext({ viewport: { width: 1100, height: 850 }, serviceWorkers: o.sw ? 'allow' : 'block' });
-  const server = { data: o.remote || null };
+  const server = { data: o.remote || null, cut: o.cut };
   await ctx.route((u) => !u.href.startsWith(base), async (route) => {
     const q = route.request();
     if (o.net && /cdn\.jsdelivr\.net|tessdata/.test(q.url())) return route.continue(); // the readers themselves
-    if (!/\/g\/\w+$/.test(new URL(q.url()).pathname) || !o.live) return route.abort();
+    if (!/\/g\/\w+$/.test(new URL(q.url()).pathname) || !o.live || server.cut) { server.failed = (server.failed || 0) + 1; return route.abort(); }
+    server.posts = (server.posts || 0) + 1;
     const b = q.postDataJSON();
     server.data = b.data ? mergeGroup(server.data, cleanGroup(b.data)) : server.data || cleanGroup(null);
+    if (server.lost) { server.lost--; return route.abort(); } // saved, but the answer never arrives
     await route.fulfill({ json: { data: server.data, hist: [], denied: [], roles: { me: { pid: 'me1', admin: !o.member }, admins: [o.member || 'me1'], pending: [], ...(o.joined ? { joined: o.joined } : {}) } }, headers: { 'Access-Control-Allow-Origin': '*' } });
   });
   const page = await ctx.newPage();
@@ -298,6 +303,29 @@ t('mic: leaving after Done says nothing about it', {}, async (h) => {
 t('mic: picks the alternative that names someone in the group', {}, async (h) => {
   await h.mic(); await h.say([[['dinner 1200 paid by the park', 'dinner 1200 paid by Deepak'], true]]);
   assert.match(await h.page.locator('.listen .said').innerText(), /Deepak/);
+});
+t('mic: on an iPhone it hears the second and third time as well', { sr: { ios: true } }, async (h) => {
+  for (const name of ['Chai', 'Lunch', 'Taxi']) {
+    await h.page.evaluate(() => { location.hash = '#/g/g1'; }); await h.tick(300);
+    await h.mic(); await h.page.locator('.listen [data-c]').click(); await h.mic(); // changed my mind, and straight back
+    await h.tick(700); await h.say([[`${name} 300`, true]]);
+    assert.match(await h.page.locator('.listen .said').innerText(), new RegExp(name, 'i'));
+    await h.page.locator('.listen [data-d]').click(); await h.tick(400); assert.equal(await h.open(), 0);
+  }
+});
+t('mic: a dead microphone on an iPhone is replaced without a tap', { sr: { ios: true, deaf: 2 } }, async (h) => {
+  await h.mic(); await h.tick(1000); await h.say([['Chai 300', true]]); assert.match(await h.page.locator('.listen .said').innerText(), /Listening/);
+  await h.tick(5000); await h.tick(5000); await h.tick(3500);
+  assert.equal(await h.page.evaluate(() => window.__sr.starts), 3); assert.equal(await h.open(), 1);
+  await h.say([['Chai 300', true]]); assert.match(await h.page.locator('.listen .said').innerText(), /Chai 300/i);
+});
+t('mic: silence on an iPhone ends with help that names the keyboard mic', { sr: { ios: true, deaf: 99 } }, async (h) => {
+  await h.mic(); for (let i = 0; i < 20; i++) await h.tick(1000);
+  assert.match(await h.page.locator('.listen').innerText(), /I did not hear anything[\s\S]*mic key on the keyboard/);
+  assert.equal(await h.page.evaluate(() => window.__sr.starts), 3);
+});
+t('mic: elsewhere silence does not restart the engine', {}, async (h) => {
+  await h.mic(); await h.tick(8000); assert.equal(await h.page.evaluate(() => window.__sr.starts), 1);
 });
 t('mic: without speech support it opens typing', { sr: { none: true } }, async (h) => {
   await h.mic(); await h.tick(500);
@@ -749,6 +777,7 @@ t('file: a friend\'s bill that cannot be loaded says why, and Try again shows it
   let how = 'down'; const jpg = await readFile(path.join(ROOT, 'assets/sample-bill.jpg')), cors = { 'Access-Control-Allow-Origin': '*' };
   await h.page.context().route(/\/photo\//, (r) => (how === 'down' ? r.abort() : how === 'none' ? r.fulfill({ status: 404, json: {}, headers: cors }) : r.fulfill({ body: jpg, contentType: 'image/jpeg', headers: cors })));
   const said = () => h.page.locator('#rimg').innerText(), again = h.page.locator('#rimg button');
+  await until(h, () => false, 500, 6); // the first sync is over, so the page is not drawn again
   await goTo(h, '#/e/e1'); await again.waitFor(); assert.match(await said(), /could not be loaded/i); assert.doesNotMatch(await said(), /not reached the group/);
   how = 'none'; await again.click(); await h.page.waitForTimeout(300); await h.tick(300); assert.match(await said(), /not reached the group/);
   how = 'there'; await again.click(); await billShown(h);
@@ -1135,6 +1164,48 @@ t('people: with an older server, and in a group on this phone only, nothing is c
 t('reload: without a connection it says so, in the group and on Home', { group: { live: { ...liveG.live, syncedAt: T0 } } }, async (h) => {
   await h.page.evaluate(() => Object.defineProperty(navigator, 'onLine', { get: () => false })); await h.page.locator('[data-act=reload]').click(); await h.page.getByText('You are offline').waitFor(); assert.match(await h.page.locator('#fresh').innerText(), /^Offline, last updated .*\d\d:\d\d$/);
   await h.page.evaluate(() => { location.hash = '#/'; }); await h.tick(500); assert.match(await h.page.locator('#fresh').innerText(), /^Offline, last updated/);
+});
+// A phone with one expense of its own that the group has not taken yet.
+const waiting = { live: true, at: '#/g/g1', group: { live: { ...liveG.live, got: {}, sig: 'old' } }, expenses: { e1: { ...exp('e1', { me1: 9000 }, { me1: 4500, dee1: 4500 }), desc: 'Chai' } }, cut: true };
+const until = async (h, ok, ms = 1000, n = 40) => { for (let i = 0; i < n; i++) { if (await ok()) return true; await h.tick(ms); } return ok(); };
+const sentNames = (h) => Object.values(h.server.data?.expenses || {}).map((e) => e.desc);
+t('offline: an expense waits with a mark, and goes by itself once the connection works', waiting, async (h) => {
+  const box = h.page.locator('#wait');
+  assert.ok(await until(h, () => box.isVisible()), 'the note is shown');
+  assert.match(await box.innerText(), /^1 entry is saved on this phone and not sent yet/);
+  assert.equal(await h.page.locator('.wait:visible').count(), 1);
+  await h.page.evaluate(() => { location.hash = '#/'; }); await h.tick(1500);
+  assert.ok(await box.isVisible(), 'also on Home'); assert.equal(await h.page.locator('.wait:visible').count(), 1);
+  h.server.cut = false; // no tap and no sign from the browser, on Home where no group is polled
+  assert.ok(await until(h, () => sentNames(h).includes('Chai'), 5000), 'sent by itself');
+  assert.ok(await until(h, async () => !(await box.isVisible())), 'the note goes away');
+  assert.equal(await h.page.locator('.wait:visible').count(), 0);
+});
+t('offline: Retry sends at once, and a lost answer does not make it double', waiting, async (h) => {
+  const box = h.page.locator('#wait');
+  assert.ok(await until(h, () => box.isVisible()));
+  h.server.cut = false; h.server.lost = 1;
+  await box.locator('button').click(); assert.ok(await until(h, () => sentNames(h).length, 100));
+  assert.ok(await until(h, async () => !(await box.isVisible())), 'settles');
+  assert.deepEqual(sentNames(h), ['Chai']);
+  assert.equal(Object.values((await h.state()).expenses).length, 1);
+});
+t('offline: an edit made while waiting is the one that goes', waiting, async (h) => {
+  assert.ok(await until(h, () => h.page.locator('#wait').isVisible()));
+  await h.page.evaluate(() => import('./js/store.js').then((S) => { S.upsertExpense({ id: 'e1', desc: 'Chai and toast' }); }));
+  h.server.cut = false;
+  assert.ok(await until(h, () => sentNames(h)[0] === 'Chai and toast', 5000)); assert.equal(sentNames(h).length, 1);
+});
+t('offline: the phone saying it is online again sends at once', { ...waiting, at: '#/' }, async (h) => {
+  assert.ok(await until(h, () => h.page.locator('#wait').isVisible()));
+  await until(h, () => false, 10000, 12); // the waits have grown by now
+  h.server.cut = false; await h.page.evaluate(() => dispatchEvent(new Event('online')));
+  assert.ok(await until(h, () => sentNames(h).length, 100, 20), 'within two seconds');
+});
+t('offline: the waits grow to a minute and never stop', { ...waiting, at: '#/' }, async (h) => {
+  await until(h, () => false, 10000, 20);
+  const a = h.server.failed; await until(h, () => false, 10000, 18); // three more minutes
+  const n = h.server.failed - a; assert.ok(n >= 2 && n <= 4, `tries in 3 minutes: ${n}`);
 });
 t('reload: a phone without shared groups shows no reload button', { at: '#/' }, async (h) => { assert.equal(await h.page.locator('#fresh').count(), 0); });
 const inDiu = async (h) => { const s = await h.state(); return { me: s.me, names: s.groups.gx.members.map((id) => s.people[id].name).sort(), owe: s.expenses.x1.owed[s.me] }; };
