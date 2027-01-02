@@ -53,6 +53,31 @@ const go = (h) => { if (location.hash === '#' + h) render(); else location.hash 
 const CAT_NAMES = { general: 'General', food: 'Food & drinks', groceries: 'Groceries', travel: 'Travel', fuel: 'Fuel', home: 'Home & bills', fun: 'Fun', shopping: 'Shopping', health: 'Health', settle: 'Settlement' };
 const EXAMPLES = ['Dinner 1200 split with everyone', 'Uber 340 paid by Rahul', 'Petrol 2k, I paid 1500 Deepak paid 500, split 50-50', 'Groceries 900 only me and Priya', 'Rahul owes me 250 for chai', 'Maine 800 diye pizza, sabme baant do', 'Hotel 6000 split 70-30 between me and Deepak'];
 
+// ---------- taps ----------
+// On a slow phone people tap again before they see that the first tap worked, and the second tap lands on whatever has
+// opened under the finger. So a part that has just opened ignores a tap made before it was there, one more on the same
+// spot within 0.5 s, and the quick taps that follow on that one.
+const shown = (...els) => { const set = () => { const at = new Event('shown').timeStamp; for (const el of els) el.shownAt = at; }; set(); requestAnimationFrame(set); };
+const NO_TAP = { x: -99, y: -99, at: 0 };
+let lastTap = NO_TAP;
+document.addEventListener('input', () => { lastTap = NO_TAP; }, true); // typed since: the next tap is meant
+document.addEventListener('click', (e) => {
+  if (!e.detail) return; // a key, or a click the app made
+  const was = lastTap, same = Math.hypot(e.clientX - was.x, e.clientY - was.y) < 30, at = e.target.closest?.('#view, #top, #nav, .scrim, .sheet, .listen, .toast')?.shownAt;
+  const late = at !== undefined && (e.timeStamp < at + (same ? 500 : 0) || (same && was.late && e.timeStamp - was.at < 500));
+  lastTap = { x: e.clientX, y: e.clientY, at: e.timeStamp, late };
+  if (late) { e.preventDefault(); e.stopImmediatePropagation(); }
+}, true);
+// An iPhone opens only what was already there when the finger came down. So a redraw for news that came by itself
+// waits until the finger is up and its tap is done.
+let finger = false, stale = false;
+const redraw = () => { if (finger) stale = true; else if (!closeSheet && !swiping() && !FORM_PAGE.test(parseHash().path)) render(); };
+const lifted = (e) => { if (e.touches.length) return; finger = false; setTimeout(() => { if (!finger && stale) { stale = false; redraw(); } }, 350); };
+document.addEventListener('touchstart', (e) => {
+  finger = true;
+  for (const k of ['touchend', 'touchcancel']) e.target.addEventListener(k, lifted); // on the element itself: once it has left the page, nothing above it hears of the finger
+}, { passive: true, capture: true });
+
 // ---------- toast / sheet / busy ----------
 let toastT;
 function toast(msg, opts = {}) {
@@ -63,7 +88,7 @@ function toast(msg, opts = {}) {
   el.setAttribute('role', 'status');
   el.innerHTML = `<span>${esc(msg)}</span>${opts.action ? `<button type="button">${esc(opts.action)}</button>` : ''}`;
   if (opts.action) el.querySelector('button').onclick = () => { el.remove(); opts.onAction(); };
-  document.body.appendChild(el);
+  document.body.appendChild(el); shown(el);
   toastT = setTimeout(() => el.remove(), opts.ms || 4000);
 }
 let closeSheet = null;
@@ -82,7 +107,7 @@ function sheet(html, mount) {
   scrim.onclick = close;
   addEventListener('keydown', onKey);
   document.body.append(scrim, el);
-  closeSheet = close;
+  closeSheet = close; shown(scrim, el);
   mount?.(el, close);
   setTimeout(() => { if (!el.contains(document.activeElement)) (el.querySelector('[autofocus]') || el.querySelector('button, input'))?.focus(); }, 60);
   return close;
@@ -369,7 +394,7 @@ function listen(onText, gid, opts = {}) {
   ov.setAttribute('role', 'dialog');
   ov.setAttribute('aria-modal', 'true');
   ov.setAttribute('aria-label', 'Speak an expense');
-  document.body.appendChild(ov);
+  document.body.appendChild(ov); shown(ov);
   $('#app').inert = true;
   let voice = null, timer = null, ending = false;
   track('voice_start');
@@ -563,10 +588,8 @@ async function render() {
   }
   if (!v) return go('/');
   const top = $('#top'), view = $('#view'), nav = $('#nav');
-  const changed = path !== current;
-  const depth = (p) => p.split('/').filter(Boolean).length;
-  const swap = () => {
-  if (mine !== turn) return; // drawn late by its animation: a newer page is already there
+  const changed = path !== current, bar = nav.hidden ? [nav] : []; // the bar stays from page to page, so it is new only where it was not there
+  if (mine !== turn) return; // its data came late: a newer page is already there
   document.title = v.title && v.title !== 'Hisaab' ? `${v.title} · Hisaab` : 'Hisaab: split bills by just saying it';
   top.hidden = !!v.bare;
   nav.hidden = !!v.bare || v.nav === false;
@@ -584,8 +607,9 @@ async function render() {
   const place = changed ? null : scrollY > 0 && placeNow();
   view.innerHTML = v.html; hold(false);
   if (changed) {
-    if (!document.startViewTransition) { view.classList.remove('view-enter'); void view.offsetWidth; view.classList.add('view-enter'); }
-    scrollTo(0, 0);
+    // No view transition here: while one runs, the browser gives every tap to the page root.
+    view.classList.remove('view-enter'); void view.offsetWidth; view.classList.add('view-enter');
+    scrollTo(0, 0); shown(view, top, ...bar);
   }
   if (path !== current) track('view', path);
   current = path;
@@ -595,9 +619,6 @@ async function render() {
   comeBack = null;
   if (changed) { if (!cameBack) FX.stagger(view); if (document.activeElement === document.body || !view.contains(document.activeElement)) view.focus({ preventScroll: true }); }
   FX.countUp(view, money);
-  };
-  if (changed && current) await FX.transition(swap, depth(path) < depth(current) || path === '/' ? 'back' : 'fwd');
-  else swap();
 }
 // The pages behind this one, so Back and a finished form know where the person came from. Each history entry holds its place in the list.
 const trail = (() => { try { return JSON.parse(sessionStorage.getItem('trail')) || []; } catch { return []; } })();
@@ -699,7 +720,7 @@ function refreshIfShowing(gid) {
   if (l?.denied && Date.now() - l.denied.at < 10000) { toast(`${ADMIN_ONLY}: only admins can change other people's entries or the group. Your change was undone.`, { ms: 6000 }); delete l.denied; }
   const { path } = parseHash();
   if (closeSheet || swiping() || /^\/(add|e\/\w+\/edit)/.test(path)) return;
-  if (path === '/' || path.startsWith('/g/' + gid) || path.startsWith('/e/') || path === '/people' || path.startsWith('/p/')) render();
+  if (path === '/' || path.startsWith('/g/' + gid) || path.startsWith('/e/') || path === '/people' || path.startsWith('/p/')) redraw();
 }
 let pollT;
 function pollLive(gid) {
@@ -806,7 +827,7 @@ addEventListener('offline', () => { for (const g of shared()) g.live.error = 'Of
 S.onChange((why) => {
   if (!why) schedulePush();
   // From another window. A form in use is left alone: it reads the new records when it saves.
-  if (why === 'external' && !closeSheet && !$('#save') && !document.activeElement?.matches('input, textarea, select')) render();
+  if (why === 'external' && !closeSheet && !$('#save') && !document.activeElement?.matches('input, textarea, select')) redraw();
   // Stays until a write fits again: what is added meanwhile lives only as long as the app is open.
   if (why === 'fits') $('#full')?.remove();
   if (why === 'quota' && !$('#full')) $('#app').insertAdjacentHTML('afterbegin', `<div id="full" class="note warn" role="alert"><span style="flex:1"><b>This phone has no room left for Hisaab.</b> What you add now is lost when you close the app, unless you save a backup.</span><button class="btn sm" data-act="export">Save a backup</button></div>`);
@@ -3514,7 +3535,7 @@ track('open');
 loadFlagDefaults().then(() => { render(); if (st().me) runRepeats(); });
 // Keep the weekly nudge line current: at most once a day, when the app is opened.
 S.onChange((kind) => { if (kind !== 'external') Acc.schedulePush(); });
-if (Acc.signedIn()) Acc.pull().then((r) => { if (r.ok) { render(); Acc.push(); } }).catch(() => {});
+if (Acc.signedIn()) Acc.pull().then((r) => { if (r.ok) { if (!document.activeElement?.matches('input, textarea, select')) redraw(); Acc.push(); } }).catch(() => {});
 setTimeout(() => { if (Push.status() === 'on') Push.keepUp(nudgeText()).catch(() => {}); }, 3000);
 document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible' && st().me) runRepeats(); });
 // Ask the browser not to evict local data under storage pressure (local-first means this is the only copy).

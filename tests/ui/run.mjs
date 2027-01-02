@@ -1418,7 +1418,7 @@ t('link: opened again it updates the copy, keeps what was added here, and Undo t
 t('link: the same or an older link changes nothing', { at: '#/people', bare: true, meName: 'Priya' }, async (h) => {
   const old = await linkOf({ expenses: { e1: S1.e1 } }); await new Promise((r) => setTimeout(r, 5)); const now = await linkOf({ expenses: S1 });
   await openLink(h, now); await h.page.locator('#imp').click(); await h.tick(600); const a = await all(h);
-  for (const c of [now, old]) { await openLink(h, c); assert.equal(await h.page.locator('#imp').count(), 0); await h.page.locator('#opencopy').click(); await h.tick(500); assert.deepEqual((await all(h)).ex, a.ex); assert.equal((await all(h)).gs.length, 1); assert.match(h.page.url(), new RegExp('#/g/' + a.gs[0].id)); }
+  for (const c of [now, old]) { await openLink(h, c); assert.equal(await h.page.locator('#imp').count(), 0); await h.page.waitForTimeout(600); /* as long as a person needs to see the page: a tap on the same spot before that is a repeat */ await h.page.locator('#opencopy').click(); await h.tick(500); assert.deepEqual((await all(h)).ex, a.ex); assert.equal((await all(h)).gs.length, 1); assert.match(h.page.url(), new RegExp('#/g/' + a.gs[0].id)); }
 });
 t('link: opened by the person who sent it, it opens their group; a deleted copy can be added again', { expenses: S1 }, async (h) => {
   const c = await linkOf({ expenses: S1 }); await openLink(h, c); await h.page.locator('#opencopy').click(); await h.tick(500); assert.match(h.page.url(), /#\/g\/g1$/); assert.equal((await all(h)).gs.length, 1);
@@ -1889,9 +1889,9 @@ t('save: a second tap before the next page is drawn does nothing', { at: '#/add?
     const r = b.getBoundingClientRect(), at = () => document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2), before = b.contains(at());
     document.querySelector('#save').click(); for (let i = 0; i < 50; i++) await null;
     const el = at(); if (b.contains(el)) b.click();
-    return [before, b.isConnected, b.contains(el)];
+    return [before, b.contains(el)]; // held, or gone with the form
   });
-  assert.deepEqual(hit, [true, true, false]);
+  assert.deepEqual(hit, [true, false]);
   await h.page.waitForURL(/#\/g\//); await h.tick(700);
   assert.equal(Object.keys((await h.state()).expenses).length, 1);
   await h.page.evaluate(() => { location.hash = '#/add?g=g1'; }); await h.page.waitForSelector('#smart'); await h.page.locator('#smart').click(); // the next form can be used

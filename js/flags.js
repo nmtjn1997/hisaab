@@ -33,10 +33,14 @@ export const FLAG_GROUPS = [
 // The Simple preset turns these off; Everything turns them back on. Neither touches the usage stats choice.
 export const EXTRAS = ['hints', 'insights', 'nextPayer', 'weights', 'fund', 'sheetsExport', 'splitwiseImport', 'sampleData'];
 let defaults = Object.fromEntries(Object.keys(FLAGS).map((k) => [k, true]));
+/** The first page waits for this, so at most 1.5 s. A later answer counts from the next page on. */
 export async function loadFlagDefaults() {
-  try {
-    const r = await fetch('flags.json', { cache: 'no-cache' });
-    if (r.ok) defaults = { ...defaults, ...(await r.json()) };
-  } catch {}
+  const load = async () => {
+    try {
+      const r = await fetch('flags.json', { cache: 'no-cache' });
+      if (r.ok) defaults = { ...defaults, ...(await r.json()) };
+    } catch {}
+  };
+  await Promise.race([load(), new Promise((ok) => setTimeout(ok, 1500))]);
 }
 export const flagDefault = (k) => defaults[k] !== false;

@@ -66,7 +66,7 @@ export function burst(x, y, n = 18) {
   setTimeout(() => wrap.remove(), 1100);
 }
 
-// Native page transitions where the browser has them; plain swap elsewhere.
+// A view transition where the browser has it, a plain swap elsewhere. Only for the change of theme: while it runs, taps reach nothing.
 export function transition(update, dir = 'fwd') {
   if (calm() || !document.startViewTransition) return update();
   document.documentElement.dataset.dir = dir;

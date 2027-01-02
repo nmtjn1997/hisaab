@@ -19,7 +19,8 @@ const exp = (id, o = {}) => ({ id, gid: 'g1', kind: 'expense', desc: 'Lunch ' + 
 const pay = exp('p1', { kind: 'settle', desc: 'Settlement', amount: 2000, category: 'settle', paid: { dee1: 2000 }, owed: { me1: 2000 } });
 const seed = (list, group = {}, flags = {}) => ({ v: 1, me: 'me1', lastGroup: 'g1', comments: {}, history: {}, people: Object.fromEntries([['me1', 'Namit'], ['dee1', 'Deepak'], ['pri1', 'Priya'], ['rah1', 'Rahul']].map(([id, name]) => [id, { id, name, phone: '', upi: '', createdAt: T, updatedAt: T }])), groups: { g1: { id: 'g1', name: 'Goa', members: ['me1', 'dee1', 'pri1', 'rah1'], createdAt: T, simplify: true, hue: 20, ...group } }, expenses: Object.fromEntries(list.map((e) => [e.id, e])), settings: { theme: 'dark', cur: '₹', persistAsked: true, flags: { telemetry: false, ...flags } } });
 const jobs = [];
-const t = (name, at, state, fn, only = '') => { if (only !== 'real' || real) jobs.push([name, at, state, fn]); };
+const ONLY = process.argv[3] || '';
+const t = (name, at, state, fn, only = '') => { if (name.includes(ONLY) && (only !== 'real' || real)) jobs.push([name, at, state, fn]); };
 let pass = 0, fail = 0;
 async function run([name, at, state, fn]) {
   const ctx = await browser.newContext({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true, serviceWorkers: 'block' });
@@ -44,7 +45,7 @@ async function run([name, at, state, fn]) {
     shot: (n) => SHOT && page.screenshot({ path: `${SHOT}/${engine}-${n}.png` }),
   };
   try { await page.goto(base + at); await page.waitForSelector(state.me ? '#top h1' : '.welcome'); await page.waitForTimeout(500); await fn(h); assert.deepEqual(errs, []); pass++; console.log('ok   ' + name); }
-  catch (e) { fail++; console.log('FAIL ' + name + '\n       ' + String(e.message).split('\n').slice(0, 8).join(' | ').slice(0, 400)); await h.shot('FAIL-' + name.replace(/\W+/g, '-')).catch(() => {}); }
+  catch (e) { fail++; console.log('FAIL ' + name + '\n       ' + String(e.message).split('\n').slice(0, 8).join(' | ').slice(0, 400)); await h.shot('FAIL-' + name.replace(/\W+/g, '-'))?.catch(() => {}); }
   await ctx.close();
 }
 const G = '#/g/g1', B = '#/g/g1/balances', M = '#/g/g1/members', three = seed([exp('a1'), exp('a2'), exp('a3')]), E = (id) => `[data-swipe="exp ${id}"]`;
@@ -132,6 +133,52 @@ t('the Reload button is in the head of pages without the "Updated" tag', '#/grou
     assert.ok(await h.page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), p + ' fits');
   }
   await answers(h); await h.page.evaluate(() => { location.hash = '#/people'; }); await h.page.waitForTimeout(500); await h.shot('reload-top'); await h.page.locator('#reloadtop').tap(); await h.page.getByText('Up to date').waitFor();
+});
+// Taps that come fast, and pages that wait for a slow network.
+const spot = async (loc) => { const b = await loc.boundingBox(); return [b.x + b.width / 2, b.y + b.height / 2]; };
+const taps = async (h, at, n, gap) => { for (let i = 0; i < n; i++) { await h.page.touchscreen.tap(...at); await h.page.waitForTimeout(gap); } };
+const visits = (h) => h.page.evaluate(() => { window.went = []; addEventListener('hashchange', () => went.push(location.hash)); });
+t('a tap right after a page change counts', '#/groups', three, async (h) => {
+  await visits(h); const home = await spot(h.page.locator('#nav a[href="#/"]')), people = await spot(h.page.locator('#nav a[href="#/people"]'));
+  await h.page.touchscreen.tap(...home); await h.page.waitForTimeout(60); await h.page.touchscreen.tap(...people); await h.page.waitForTimeout(500);
+  assert.deepEqual(await h.page.evaluate(() => went), ['#/', '#/people']);
+});
+for (const gap of [60, 200]) t(`four taps on one expense, ${gap} ms apart, open that expense and nothing else`, '#/e/x5', long, async (h) => {
+  const at = await spot(h.page.locator('#view a[href^="#/p/"]').first()); // where the next page has a link of its own
+  await h.page.evaluate(() => { location.hash = '#/g/g1'; }); await h.page.waitForTimeout(700); await h.page.evaluate(() => scrollTo(0, 500)); await h.page.waitForTimeout(400);
+  assert.ok(await h.page.evaluate(([x, y]) => !!document.elementFromPoint(x, y).closest('a[href^="#/e/"]'), at)); await visits(h);
+  await taps(h, at, 4, gap); await h.page.waitForTimeout(400);
+  assert.equal((await h.page.evaluate(() => went)).length, 1); assert.match(await h.hash(), /^#\/e\/x\d+$/);
+  await h.page.waitForTimeout(500); await h.page.locator('[data-back]').tap(); await h.page.waitForTimeout(300); assert.equal(await h.hash(), G);
+});
+for (const act of ['groupMenu', 'shareGroup']) t(`${act}: one more tap on the button leaves the menu open, a tap beside it closes it`, G, three, async (h) => {
+  const at = await spot(h.page.locator(`[data-act=${act}]`)); await taps(h, at, 2, 120); await h.page.waitForTimeout(600); assert.equal(await h.page.locator('.sheet').count(), 1);
+  await h.page.touchscreen.tap(...at); await h.page.waitForTimeout(200); assert.equal(await h.page.locator('.sheet').count(), 0);
+});
+t('one more tap on Save does not hit Undo', '#/add?g=g1', three, async (h) => {
+  await h.page.locator('#smart').fill('Cake 777'); await h.page.waitForTimeout(600); const save = h.page.locator('#save'); await save.scrollIntoViewIfNeeded(); await h.page.waitForTimeout(300);
+  await taps(h, await spot(save), 3, 120); await h.page.waitForTimeout(600); assert.equal(await h.hash(), G);
+  assert.deepEqual(Object.values((await h.state()).expenses).filter((e) => e.amount === 77700).map((e) => !!e.deleted), [false]);
+});
+const elsewhere = (page) => page.evaluate(() => { const s = JSON.parse(localStorage.getItem('hisaab:v1')); Object.assign(s.expenses.a1, { desc: 'Dinner from the other window', updatedAt: Date.now() }); s.w = { id: 'other', on: s.w?.id }; const newValue = JSON.stringify(s); localStorage.setItem('hisaab:v1', newValue); dispatchEvent(new StorageEvent('storage', { key: 'hisaab:v1', newValue })); });
+t('news from elsewhere is drawn when the finger is up, not under it', G, three, async (h) => {
+  await h.state(); const news = h.page.getByText('Dinner from the other window'), x = [200, 300], on = await h.page.evaluateHandle(([a, b]) => document.elementFromPoint(a, b), x);
+  const touch = (k) => on.evaluate((el, k) => el.dispatchEvent(Object.assign(new Event(k, { bubbles: true }), { touches: k === 'touchstart' ? [1] : [] , clientX: 200 })), k);
+  await touch('touchstart'); await elsewhere(h.page); await h.page.waitForTimeout(500); assert.equal(await news.count(), 0); assert.equal(await on.evaluate((el) => el.isConnected), true);
+  await touch('touchend'); await h.page.waitForTimeout(600); assert.equal(await news.count(), 1);
+});
+t('an account copy that comes late does not close the menu', G, { ...three, settings: { ...three.settings, account: { session: 'made-up', email: 'a@b.c', rev: 1 } } }, async (h) => {
+  let answer; const cors = { 'Access-Control-Allow-Origin': '*', 'Access-Control-Allow-Headers': '*', 'Access-Control-Allow-Methods': '*' };
+  await h.page.route(/\/me\/backup$/, async (r) => { const m = r.request().method(); if (m === 'GET') await new Promise((ok) => { answer = ok; }); await r.fulfill(m === 'OPTIONS' ? { status: 204, headers: cors } : { json: { rev: 2, data: null }, headers: cors }).catch(() => {}); });
+  await h.page.reload(); await h.page.locator('[data-act=groupMenu]').tap(); await h.page.waitForSelector('.sheet'); while (!answer) await h.page.waitForTimeout(50);
+  answer(); await h.page.waitForTimeout(800); assert.equal((await h.state()).settings.account.rev, 2); assert.equal(await h.page.locator('.sheet').count(), 1);
+});
+t('the first page does not wait for a server that hangs', G, three, async (h) => { await h.page.route(/flags\.json/, () => {}); const t0 = Date.now(); await h.page.reload({ waitUntil: 'commit' }); await h.page.waitForSelector('#nav a'); assert.ok(Date.now() - t0 < 5000); });
+t('a group link says so when the server hangs', G, three, async (h) => { await h.page.route(/workers\.dev\/g\//, () => {}); await h.page.evaluate((k) => { location.hash = '#/join/gx~' + k; }, 'k'.repeat(24)); await h.page.getByText('Could not open this group').waitFor({ timeout: 20000 }); });
+t('a photo the phone never stores does not lock the form', '#/add?g=g1', three, async (h) => {
+  await h.page.evaluate(() => { IDBFactory.prototype.open = () => ({}); });
+  const r = await h.page.evaluate(async () => { const S = await import('./js/store.js'); return S.putReceipt('r1', new Blob(['x'])).then(() => 'stored', (e) => e.message); });
+  assert.match(r, /did not store/);
 });
 await Promise.all(Array.from({ length: 4 }, async () => { for (let j; (j = jobs.shift());) await run(j); }));
 console.log(`\n${engine}: ${pass} passed, ${fail} failed`);

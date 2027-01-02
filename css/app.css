@@ -45,7 +45,7 @@ svg.i.lg { width: 28px; height: 28px; }
 .icon-btn:active { transform: scale(.94); }
 main { padding: 4px 16px 0; }
 .view-enter { animation: enter .22s cubic-bezier(.2, .8, .2, 1); }
-@keyframes enter { from { opacity: 0; transform: translateY(6px); } }
+@keyframes enter { from { opacity: 0; } } /* nothing moves: positions are measured, and tapped, while it runs */
 
 /* bottom nav */
 .nav { position: fixed; bottom: 0; left: 50%; transform: translateX(-50%); width: 100%; max-width: 560px; z-index: 30; display: grid; grid-template-columns: repeat(5, 1fr); align-items: center; height: calc(var(--nav-h) + var(--safe-b)); padding-bottom: var(--safe-b); background: var(--bg); background: color-mix(in srgb, var(--surface) 90%, transparent); backdrop-filter: blur(16px); -webkit-backdrop-filter: blur(16px); border-top: 1px solid var(--line); }
@@ -380,14 +380,6 @@ textarea.input { resize: none; min-height: 84px; line-height: 1.45; }
 
 /* page transitions */
 ::view-transition-old(root), ::view-transition-new(root) { animation-duration: .32s; animation-timing-function: var(--smooth); }
-:root[data-dir="fwd"]::view-transition-old(root) { animation-name: vtOutL; }
-:root[data-dir="fwd"]::view-transition-new(root) { animation-name: vtInR; }
-:root[data-dir="back"]::view-transition-old(root) { animation-name: vtOutR; }
-:root[data-dir="back"]::view-transition-new(root) { animation-name: vtInL; }
-@keyframes vtOutL { to { opacity: 0; transform: translateX(-24px) scale(.98); } }
-@keyframes vtInR { from { opacity: 0; transform: translateX(28px); } }
-@keyframes vtOutR { to { opacity: 0; transform: translateX(24px) scale(.98); } }
-@keyframes vtInL { from { opacity: 0; transform: translateX(-28px); } }
 ::view-transition-group(navind) { animation-duration: .38s; animation-timing-function: var(--spring); }
 :root[data-dir="theme"]::view-transition-old(root) { animation: none; }
 :root[data-dir="theme"]::view-transition-new(root) { animation: themeReveal .6s var(--smooth); }

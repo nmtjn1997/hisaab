@@ -229,6 +229,8 @@ function db() {
 }
 const putRow = (d, id, v) => new Promise((res, rej) => { const tx = d.transaction('receipts', 'readwrite'); tx.objectStore('receipts').put(v, id); tx.oncomplete = res; tx.onerror = tx.onabort = () => rej(tx.error); }); // full storage only aborts
 // A private Safari window refuses a photo as a file, but takes its bytes.
-export async function putReceipt(id, blob) { const d = await db(); return putRow(d, id, blob).catch(async () => putRow(d, id, { type: blob.type, bytes: await blob.arrayBuffer() })); }
+// The form waits for this, and an iPhone's storage can leave a request without an answer, so it has 8 s.
+export const putReceipt = (id, blob) => Promise.race([storeReceipt(id, blob), new Promise((_, no) => setTimeout(() => no(new Error('The phone did not store the photo')), 8000))]);
+async function storeReceipt(id, blob) { const d = await db(); return putRow(d, id, blob).catch(async () => putRow(d, id, { type: blob.type, bytes: await blob.arrayBuffer() })); }
 export async function dropReceipt(id) { (await db()).transaction('receipts', 'readwrite').objectStore('receipts').delete(id); }
 export async function getReceipt(id) { const d = await db(); return new Promise((res) => { const r = d.transaction('receipts').objectStore('receipts').get(id); r.onsuccess = () => { const v = r.result; res(v && !(v instanceof Blob) ? new Blob([v.bytes], { type: v.type }) : v); }; r.onerror = () => res(null); }); }

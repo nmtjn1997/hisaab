@@ -217,7 +217,7 @@ function applyHistory(gid, hist) {
 
 /** Fetch a group someone shared, without saving anything locally. */
 export async function peek(gid, key) {
-  const r = await fetch(API + gid, { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Key': key }, body: '{}' });
+  const r = await limited(15000, API + gid, { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Key': key }, body: '{}' }).catch(() => ({}));
   if (r.status === 403) throw new Error('This link is not valid any more. Ask for a new one.');
   if (!r.ok) throw new Error('Could not reach the group. Check your connection.');
   return cleanGroup((await r.json()).data);
