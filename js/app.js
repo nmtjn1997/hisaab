@@ -4,6 +4,7 @@ import { parseExpense, loanDoubt, payerDoubt, otherMoney, categoryOf, billCatego
 import { icon, catIcon } from './icons.js';
 import * as Sync from './sync.js';
 import * as Push from './push.js';
+import * as Inbox from './inbox.js';
 import * as Acc from './account.js';
 import * as FX from './fx.js';
 import { initSwipe, onHold, swiping } from './swipe.js';
@@ -304,6 +305,7 @@ function nudgeText() {
   if (!owe.length) return null;
   return `${S.firstName(owe[0].pid)} owes you ${money(owe[0].amount)}${owe.length > 1 ? ` and ${owe.length - 1} more ${owe.length === 2 ? 'person owes' : 'people owe'} you` : ''}. Tap to remind.`;
 }
+const IPHONE = /iPhone|iPad|iPod/.test(navigator.userAgent);
 const PUSH_NOTE = { on: 'On. You get a ping when someone adds or changes an entry in a live group, and a weekly reminder on Sunday morning if friends owe you.', off: 'Get a ping when friends add entries to a live group, and a weekly reminder of who owes you.', blocked: 'Notifications are blocked for this site. Allow them in your browser settings, then switch this on.', install: 'On iPhone, add Hisaab to your home screen first (Share → Add to Home Screen), then open it from there.', unsupported: 'This browser cannot show notifications.' };
 
 // "Time to nudge": people who have owed me for a week or more and were not reminded this week.
@@ -488,12 +490,23 @@ document.addEventListener('dragover', (e) => { if (onAdd()) e.preventDefault(); 
 document.addEventListener('drop', (e) => { const f = e.dataTransfer?.files[0]; if (f && onAdd()) { e.preventDefault(); scanFile(f); } });
 // A file another app shared with Hisaab waits in a cache until this screen picks it up.
 async function takeShared() {
-  const c = await caches.open('hisaab-shared'), r = await c.match('file');
+  const c = await caches.open('hisaab-shared');
+  if (!(await c.match('file'))) await Inbox.collect(); // opened by its message: the picture is still on the server
+  const r = await c.match('file');
   if (!r) return;
   await c.delete('file');
   const b = await r.blob();
   scanFile(new File([b], decodeURIComponent(r.headers.get('X-Name') || 'shared'), { type: r.headers.get('Content-Type') || b.type }));
 }
+
+// A picture sent from the Share menu opens the add screen, unless something is being typed or read.
+async function pickUp() {
+  const calm = () => document.visibilityState === 'visible' && !closeSheet && !closeVoice && /^\/($|groups$|people$|stats$|g\/|p\/)/.test(parseHash().path);
+  if (calm() && await Inbox.collect()) { if (calm()) go('/add?shared=1'); else toast('A shared picture is waiting.', { ms: 8000, action: 'Open', onAction: () => go('/add?shared=1') }); }
+}
+document.addEventListener('visibilitychange', pickUp);
+addEventListener('hashchange', () => { if (parseHash().path === '/') pickUp(); });
+setTimeout(pickUp, 800);
 
 // ---------- router ----------
 const routes = [
@@ -2022,6 +2035,7 @@ function scanPills(s) {
     const need = !draftAmount() ? 'The price was not found. Type the amount.' : `Check the details below, then tap ${saveName()}.`;
     return `<div class="ask ${draftAmount() ? 'done' : ''}">${icon(draftAmount() ? 'check' : 'sparkle', 'sm')}<span>${draft.trip?.kind === 'stay' ? 'Hotel' : tripName(draft.trip)} found. ${s.names ? `Split between the ${s.names === 1 ? 'person' : `${s.names} people`} named on the ticket. ` : ''}${need}</span></div>`;
   }
+  if (s.payment) return `<div class="ask ${s.totalRead ? 'done' : ''}">${icon(s.totalRead ? 'check' : 'sparkle', 'sm')}<span>${s.totalRead ? `Payment of ${money(s.total)} found. Check who shares it, then tap ${saveName()}.` : s.total ? `Payment found. Is ${money(s.total)} right? Check the amount.` : 'Payment found, but not the amount. Type it.'}</span></div>`;
   const items = draft.items || [];
   const setN = items.filter((i) => i.set).length;
   const off = Math.abs(s.diff || 0);
@@ -2046,7 +2060,7 @@ const titleCase = (t) => t.replace(/\b\w+/g, (w) => w[0].toUpperCase() + w.slice
 async function scanFile(file) {
   if (!isBillFile(file)) { toast('Pick a photo, screenshot or PDF'); return; }
   const mine = draft; // the screen may move on to another expense while this one is read
-  const { readFile, parseReceipt, KEEP_PAGES } = await import('./receipt.js');
+  const { readFile, parseReceipt, parsePayment, KEEP_PAGES } = await import('./receipt.js');
   const run = (mine.scanRun = {}), current = () => draft === mine && mine.scanRun === run; // Stop and Try again leave older runs behind
   const show = (blob) => {
     mine.receiptBlob = blob; mine.scan.url = URL.createObjectURL(blob);
@@ -2065,7 +2079,7 @@ async function scanFile(file) {
     if (!mine.scan.url) show(image);
     Object.assign(mine.scan, { pages, keep: KEEP_PAGES });
     const travel = flag('bookings') ? readTravel(text) : null;
-    if (travel) fillTravel(travel, text, parseReceipt(text)); else fillBill(parseReceipt(text));
+    if (travel) fillTravel(travel, text, parseReceipt(text)); else fillBill(parsePayment(text) || parseReceipt(text));
   } catch (e) {
     if (mine.scanRun !== run) return;
     mine.scan = { ...mine.scan, stage: 'error', err: e.message || 'Scan failed. Enter the amount by hand.', again: !!e.retry };
@@ -2080,15 +2094,15 @@ function fillBill(r) {
   const ms = draftUnits();
   draft.items = r.items.map((it) => ({ ...it, who: [...ms] }));
   if (r.total && !draft.touched.amount) { draft.amount = String(r.total / 100); draft.base = r.total / 100; }
-  if (!draft.touched.desc) draft.desc = draft.desc || (r.merchant ? titleCase(r.merchant) : 'Bill');
+  if (!draft.touched.desc) draft.desc = draft.desc || (r.merchant ? titleCase(r.merchant) : r.payment ? 'Payment' : 'Bill');
   draft.fileDesc = draft.desc;
   draft.fileCat = myCat(draft.desc) || billCategory(draft.desc, r.items.map((i) => i.name));
   if (!draft.touched.category && draft.category === 'general') draft.category = draft.fileCat;
   if (r.date && !draft.touched.date) { draft.date = r.date; draft.touched.date = 1; }
   draft.split = r.items.length ? { mode: 'items', parts: {} } : draft.split;
   track(r.items.length ? 'scan_ok' : 'scan_empty');
-  draft.scan = { ...draft.scan, stage: 'done', count: r.items.filter((i) => !i.unread).length, total: r.total, totalRead: r.totalRead, diff: r.diff, date: r.date, extras: r.extraSum, unread: r.unread };
-  if (!r.items.length) draft.scan = { ...draft.scan, stage: 'error', err: 'Could not read items. Enter the total above and split normally.' };
+  draft.scan = { ...draft.scan, stage: 'done', count: r.items.filter((i) => !i.unread).length, total: r.total, totalRead: r.totalRead, diff: r.diff, date: r.date, extras: r.extraSum, unread: r.unread, payment: r.payment };
+  if (!r.items.length && !r.payment) draft.scan = { ...draft.scan, stage: 'error', err: 'Could not read items. Enter the total above and split normally.' };
 }
 function fillTravel(t, text, bill) {
   draft.trip = t.trip;
@@ -2437,6 +2451,7 @@ function viewSettings() {
       ${installEvt ? `<button class="btn primary block" data-act="install">${icon('download', 'sm')} Install app on this phone</button>` : `<div class="note">${icon('download', 'sm')} Install: browser menu → “Add to Home screen”.</div>`}
       <h2 class="h2">Notifications</h2>
       ${(() => { const ps = Push.status(); return `<div class="list"><div class="row" style="cursor:default"><div class="main"><div class="t">Reminders and live updates</div><div class="s" style="white-space:normal">${esc(PUSH_NOTE[ps])}</div></div>${ps === 'on' || ps === 'off' ? `<button class="check" role="switch" id="pushsw" aria-checked="${ps === 'on'}" aria-label="Notifications">${icon('check')}</button>` : ''}</div></div>`; })()}
+      ${IPHONE ? `<h2 class="h2">Share menu</h2><div class="list"><div class="row" style="cursor:default"><div class="main"><div class="t">Send a screenshot to Hisaab</div><div class="s" style="white-space:normal">From Photos, Paytm or any app: Share, then Add to Hisaab. The shortcut asks for your code once.${Push.status() === 'on' ? '' : ' Switch notifications on to open it with one tap.'}</div></div></div></div><button class="btn block" data-act="copyInbox" style="margin-top:8px">${icon('link', 'sm')} Copy my code</button>` : ''}
       <h2 class="h2">Your data</h2>
       ${Acc.signedIn()
         ? `<div class="list"><div class="row" style="cursor:default"><div class="main"><div class="t">Backed up to Google</div><div class="s" style="white-space:normal">${esc(s.account.email || s.account.name || 'Signed in')} · ${s.account.at ? 'saved ' + ago(s.account.at) : 'saving'}. Sign in on another phone to see the same groups.</div></div></div></div>
@@ -2881,6 +2896,14 @@ const ACT = {
   dropTrip: () => { draft.trip = null; if (draft.scan?.travel) draft.scan = null; renderScan(); renderForm(); },
   byNights: () => { const n = nightsOf(draft.trip), ids = Object.keys(draftOwed()); draft.split = { mode: 'shares', parts: Object.fromEntries((ids.length ? ids : draftUnits()).map((id) => [id, n * countsAs(draft.gid, id)])) }; draft.touched.split = 1; renderForm(); renderPreview(); toast('Set how many nights each person stayed'); },
   tripDates: (b) => { const g = st().groups[b.dataset.g]; Object.assign(g, { start: +b.dataset.from, end: +b.dataset.to }); S.settingsChanged(g); S.save(); render(); toast('Trip dates saved'); },
+  copyInbox: async () => {
+    try {
+      // Safari allows the copy only in the tap itself, so the text may follow as a promise.
+      const t = Inbox.code();
+      await (window.ClipboardItem ? navigator.clipboard.write([new ClipboardItem({ 'text/plain': t.then((c) => new Blob([c], { type: 'text/plain' })) })]) : navigator.clipboard.writeText(await t));
+      toast('Code copied. Paste it when the shortcut asks.', { ms: 6000 });
+    } catch { toast('Could not copy. Check your connection and try again.'); }
+  },
   copyRef: async (b) => { try { await navigator.clipboard.writeText(b.dataset.ref); toast(`Copied ${b.dataset.ref}`); } catch { toast(b.dataset.ref); } },
   preset: (b) => { const f = { ...(st().settings.flags || {}) }; EXTRAS.forEach((k) => (f[k] = b.dataset.p === 'all')); st().settings.flags = f; S.save(); buzz(); render(); },
   speak: () => draft?.items && draft.split.mode === 'items' && !Q.get('q')

@@ -1,6 +1,7 @@
 // Receipt OCR (Tesseract.js, loaded on demand) and a plain-text bill parser.
 const TESS = 'https://cdn.jsdelivr.net/npm/tesseract.js@5.1.1/dist/tesseract.min.js';
 
+import { wordsToNumbers } from './parse.js';
 const lost = (what) => Object.assign(new Error(`Could not load the ${what}. Check your connection.`), { retry: true });
 /** Drop downloads that hang. The next try needs a new address: the browser joins a request that is still open for the same one. */
 let tries = 0;
@@ -211,6 +212,38 @@ export function findDate(text, now = Date.now()) {
   else if ((m = text.match(/\b(\d{1,2})\s*(jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*[\s,'-]*(\d{2,4})\b/i))) { const y = +m[3] < 100 ? 2000 + +m[3] : +m[3]; d = new Date(y, MON[m[2].toLowerCase()], +m[1], 12); }
   if (!d || isNaN(d) || d.getTime() > now + 864e5 || d.getTime() < now - 400 * 864e5) return null;
   return d.getTime();
+}
+
+/**
+ * The "payment done" screen of Paytm, Google Pay, PhonePe and bank apps: one amount and who got it.
+ * @returns null when it is not one: a bill, or money that came in. total is null when no amount can be told apart from the ids.
+ */
+export function parsePayment(text) {
+  if (/\b(?:sub\s?total|grand total|gstin|cgst|sgst|qty|invoice|kot|check.?in|pnr)\b/i.test(text)) return null;
+  if (!/\b(?:upi|utr|(?:bank )?ref(?:erence)?\.? (?:no|id|number)|transaction id|txn id|wallet txn)\b/i.test(text) || !/\b(?:paid|sent|successful|successfully|success|completed|transferred|debited)\b/i.test(text)) return null;
+  if (/\b(?:received from|credited to|money received|payment received)\b/i.test(text)) return null;
+  const lines = text.split(/\n+/).map((l) => l.replace(/\s+/g, ' ').trim()).filter(Boolean);
+  let total = null, sure = false;
+  // "Two Hundred Fifty Rupees Only": words are never misread as another amount.
+  const words = text.replace(/\s+/g, ' ').match(/(?:rupees\s+)?((?:(?:zero|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|thirteen|fourteen|fifteen|sixteen|seventeen|eighteen|nineteen|twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety|hundred|thousand|lakh|lac|and)[\s-]+)+)(?:rupees\s+)?(?:and [a-z\s-]+ paise\s+)?only\b/i);
+  const said = words && Number(wordsToNumbers(words[1].trim().toLowerCase()).trim());
+  const shown = [];
+  lines.forEach((l, i) => {
+    const m = l.match(/^(?:(?:amount|paid|you paid|sent|total)\s*:?\s*)?(₹|rs\.?|inr)?\s?(\d[\d,]*(?:\.\d{1,2})?)(?:\s*\/-)?$/i);
+    if (!m || (!m[1] && (/^\d{5,}$/.test(m[2]) || /\b(?:id|no|number|ref|a\/c|account|utr|bank)\b\.?:?$/i.test(lines[i - 1] || '')))) return;
+    const n = Math.round(parseFloat(m[2].replace(/,/g, '')) * 100);
+    if (n > 0 && n < 1e9) shown.push({ n, sign: !!m[1] });
+  });
+  const best = shown.find((x) => x.sign) || shown[0];
+  if (said) { total = shown.find((x) => Math.floor(x.n / 100) === said)?.n ?? said * 100; sure = true; }
+  else if (best) { total = best.n; sure = best.sign; }
+  let who = '';
+  for (let i = 0; i < lines.length && !who; i++) {
+    const m = lines[i].match(/^(?:(?:money |payment )?(?:paid|sent|transferred)(?: successfully)? to|to|banking name)\b\s*:?\s*(.*)$/i);
+    if (m) who = m[1] || lines[i + 1] || '';
+  }
+  who = who.replace(/\S+@\S+|[+\d][\d\s-]{7,}/g, '').replace(/[^\p{L}\p{M}\d &'.-]/gu, '').replace(/^[\s.-]+|[\s.-]+$/g, '').slice(0, 40);
+  return { payment: true, items: [], extras: [], total, totalRead: sure, merchant: /\p{L}{2}/u.test(who) ? who : '', date: findDate(text), diff: 0, itemSum: 0, extraSum: 0, unread: 0 };
 }
 
 /** @returns {{items:{name,amount}[], extras:{name,amount}[], total:number|null}} amounts in paise */

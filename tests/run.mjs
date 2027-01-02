@@ -249,7 +249,7 @@ t('simplify settles everything', () => {
 process.on("exit", () => console.log(`${n} passed`));
 
 import { assignItems } from '../js/parse.js';
-import { parseReceipt, isRupee, pdfLines } from '../js/receipt.js';
+import { parseReceipt, parsePayment, isRupee, pdfLines } from '../js/receipt.js';
 t('assign items by text', () => {
   const items = [{ name: 'Paneer Pizza', amount: 40000, who: ['me', 'dee', 'rah'] }, { name: 'Beer', amount: 30000, who: ['me', 'dee', 'rah'] }, { name: 'Coke', amount: 6000, who: ['me', 'dee', 'rah'] }];
   const r = assignItems('Deepak had the pizza, beer me and rahul, rest everyone', items, ctx);
@@ -1293,6 +1293,20 @@ t('spoken amounts: "one fifty" is 150, "two hundred fifty" stays 250', () => {
   for (const [s, a] of [['one fifty chai', 150], ['twelve fifty dinner', 1250], ['one twenty five auto', 125], ['two hundred fifty chai', 250], ['twenty five chai', 25], ['one thousand fifty chai', 1050]]) assert.equal(P(s).amount, a * 100, s);
 });
 
+t('payment screens: the amount and who got it, never an account or reference number', () => {
+  const at = new Date(), day = `${at.getDate()} ${at.toLocaleString('en', { month: 'short' })} ${at.getFullYear()}`;
+  for (const [text, total, who, sure = true] of [
+    [`Paid Successfully\n₹250\nTwo Hundred Fifty Rupees Only\nTo: Chai Point\nUPI ID: chaipoint@paytm\nFrom: Namit\nUPI Ref No: 700212345678\n${day}, 12:10 PM`, 25000, 'Chai Point'],
+    ['Paid Successfully\n3250\nRupees Two Hundred Fifty Only\nTo: Chai Point\nUPI Ref No: 700212345678', 25000, 'Chai Point'], // the sign read as a 3
+    ['Payment Successful\n₹1,450\nPaid to Fishermans Wharf\nmerchant@okaxis\nDebited from HDFC Bank\nTransaction ID T2701021210001234567890', 145000, 'Fishermans Wharf'],
+    [`To CHAI POINT\n₹250\nPay again\nCompleted\n${day}, 12:10 pm\nHDFC Bank 1234\nUPI transaction ID\n700212345678`, 25000, 'CHAI POINT'],
+    ['Transaction Successful\nPaid to\nRam Kirana Store\n₹85.50\nDebited from\nXXXXXX4321\nUTR: 700212345678', 8550, 'Ram Kirana Store'],
+    ['Money sent successfully\nRupees One Thousand Two Hundred Only\nTo\nSunita Tai\n+91 98765 43210\nUPI Ref No 700212345678', 120000, 'Sunita Tai'],
+    ['Payment Successful\n640\nPaid to Cafe Lilliput\nUPI Ref No\n700212345678', 64000, 'Cafe Lilliput', false],
+    ['Payment Successful\nPaid to Cafe Lilliput\nAccount No\n4321\nUPI Ref No\n700212345678', null, 'Cafe Lilliput', false],
+  ]) { const r = parsePayment(text); assert.deepEqual([r?.total, r?.merchant, r?.totalRead], [total, who, sure], text); }
+  for (const text of ['CAFE MOCHA\nPaneer Tikka 360.00\nSub Total 360.00\nGrand Total 378.00\nPaid by UPI, success', 'Received from Rahul\n₹500\nUPI Ref No 700212345678\nCompleted', 'Milk 60\nBread 45\nTotal 105']) assert.equal(parsePayment(text), null, text);
+});
 // ---------- removing people in a live group ----------
 t('two admins: saving trip settings on a stale phone does not bring a removed person back', () => {
   const g = (meta) => cleanGroup({ name: 'Trip', nameAt: 1, members: ['a', 'b', 'p'], people: {}, expenses: {}, meta });

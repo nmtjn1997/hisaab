@@ -13,8 +13,9 @@ const MAX_BODY = 2_000_000;
 
 const cors = (origin) => ({
   'Access-Control-Allow-Origin': ORIGINS.some((r) => r.test(origin || '')) ? origin : 'https://gethisaab.pages.dev',
-  'Access-Control-Allow-Methods': 'GET, POST, PUT, OPTIONS',
+  'Access-Control-Allow-Methods': 'GET, POST, PUT, DELETE, OPTIONS',
   'Access-Control-Allow-Headers': 'Content-Type, X-Key, X-New-Key, X-Device, X-Me, Authorization',
+  'Access-Control-Expose-Headers': 'X-File',
   'Access-Control-Max-Age': '86400',
   Vary: 'Origin',
 });
@@ -26,7 +27,7 @@ async function sha256(s) {
   return [...new Uint8Array(b)].map((x) => x.toString(16).padStart(2, '0')).join('');
 }
 
-const CHUNK = 96 * 1024, MAX_PHOTO = 1_500_000, MAX_PHOTOS = 300, MAX_BACKUP = 4_000_000;
+const CHUNK = 96 * 1024, MAX_PHOTO = 1_500_000, MAX_PHOTOS = 300, MAX_BACKUP = 4_000_000, MAX_SHARED = 6_000_000, MAX_WAITING = 10;
 export class GroupDO extends DurableObject {
   writes = [];
   // Bill photos live with their group, in chunks (storage values are size-limited), behind the group key.
@@ -57,6 +58,32 @@ export class GroupDO extends DurableObject {
     if (meta.n > n) await this.ctx.storage.delete(Array.from({ length: meta.n - n }, (_, i) => `bc:${n + i}`));
     return { status: 200, body: { rev: meta.rev + 1, at: puts.bm.at } };
   }
+  // Pictures an iPhone shortcut sends to one person's app wait in an object of their own (named "in:<hash of the code>").
+  // The app takes each one and it is deleted; what nobody takes is deleted after a day.
+  async inOn(sub) { await this.ctx.storage.put('in', { sub }); }
+  async inPut(bytes, type) {
+    const list = (await this.ctx.storage.get('files')) || [];
+    if (!(await this.ctx.storage.get('in'))) return 404;
+    if (list.length >= MAX_WAITING) return 507;
+    const id = crypto.randomUUID().slice(0, 8), n = Math.ceil(bytes.byteLength / CHUNK);
+    await this.ctx.storage.put({ files: [...list, { id, n, type, size: bytes.byteLength }], ...Object.fromEntries(Array.from({ length: n }, (_, i) => [`f:${id}:${i}`, bytes.slice(i * CHUNK, (i + 1) * CHUNK)])) });
+    await this.ctx.storage.setAlarm(Date.now() + 864e5);
+    return 200;
+  }
+  async inState() { return { on: await this.ctx.storage.get('in'), n: ((await this.ctx.storage.get('files')) || []).length }; }
+  async inTake() {
+    const f = ((await this.ctx.storage.get('files')) || [])[0];
+    if (!f) return null;
+    const parts = await this.ctx.storage.get(Array.from({ length: f.n }, (_, i) => `f:${f.id}:${i}`)), out = new Uint8Array(f.size);
+    for (let i = 0; i < f.n; i++) out.set(new Uint8Array(parts.get(`f:${f.id}:${i}`)), i * CHUNK);
+    return { id: f.id, type: f.type, bytes: out.buffer };
+  }
+  async inDrop(id) {
+    const list = (await this.ctx.storage.get('files')) || [], gone = list.filter((f) => !id || f.id === id);
+    for (const f of gone) await this.ctx.storage.delete(Array.from({ length: f.n }, (_, i) => `f:${f.id}:${i}`));
+    await this.ctx.storage.put('files', list.filter((f) => !gone.includes(f)));
+  }
+  async alarm() { await this.inDrop(); }
   async putPhoto(keyHash, rid, bytes, type) {
     const cur = await this.ctx.storage.get('g');
     if (!cur || cur.keyHash !== keyHash) return { status: 403, body: { error: 'wrong key' } };
@@ -362,6 +389,45 @@ async function nudges(env) {
   }
 }
 
+/** What a picture is by its first bytes: a shortcut sends no reliable type. */
+function pictureType(buf) {
+  const b = new Uint8Array(buf.slice(0, 12)), s = String.fromCharCode(...b);
+  return b[0] === 0xff && b[1] === 0xd8 ? 'image/jpeg' : s.startsWith('\x89PNG') ? 'image/png' : s.startsWith('RIFF') && s.endsWith('WEBP') ? 'image/webp' : s.startsWith('%PDF') ? 'application/pdf' : '';
+}
+/** The way in for "Add to Hisaab" in an iPhone's Share menu. The code is the key. Its answers are shown to the person as they are. */
+async function inbox(req, env, ctx, origin, code, what) {
+  const say = (t, status = 200) => new Response(t, { status, headers: { 'Content-Type': 'text/plain; charset=utf-8', 'Cache-Control': 'no-store', ...cors(origin) } });
+  if (await limited(req, env)) return say('Too many at once. Try again in a minute.', 429);
+  const box = env.GROUPS.get(env.GROUPS.idFromName('in:' + await sha256(code)));
+  if (what === 'on' && req.method === 'POST') {
+    const b = await readJSON(req);
+    await box.inOn(b && allowedEndpoint(b.endpoint) ? await subId(b.endpoint) : '');
+    return json({ ok: true }, 200, origin);
+  }
+  if (what === 'done' && req.method === 'POST') {
+    const { on, n } = await box.inState();
+    if (!on) return say('Hisaab does not know this code. In Hisaab open Settings, tap Copy my code, and add the shortcut again.');
+    if (!n) return say('The picture did not arrive. Share it again.');
+    const many = n === 1 ? 'The picture is' : `${n} pictures are`;
+    if (on.sub) ctx.waitUntil(deliver(env, [on.sub], { tag: 'shared', title: `${many} in Hisaab`, body: 'Tap to read it and add the expense.', url: '#/add?shared=1' }).catch(() => {}));
+    return say(on.sub ? `${many} in Hisaab. Tap the message from Hisaab to add it.` : `${many} in Hisaab. Open Hisaab to add it.`);
+  }
+  if (!what && req.method === 'POST') {
+    if ((+req.headers.get('Content-Length') || 0) > MAX_SHARED) return say('This picture is too large.', 413);
+    const bytes = await req.arrayBuffer(), type = pictureType(bytes);
+    if (bytes.byteLength > MAX_SHARED) return say('This picture is too large.', 413);
+    if (!type) return say('This is not a picture or a PDF.', 415);
+    const s = await box.inPut(bytes, type);
+    return say(s === 200 ? 'ok' : s === 404 ? 'unknown code' : 'Ten pictures are waiting already. Open Hisaab first.', s);
+  }
+  if (!what && req.method === 'GET') {
+    const f = await box.inTake();
+    return f ? new Response(f.bytes, { headers: { 'Content-Type': f.type, 'X-File': f.id, 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff', ...cors(origin) } }) : new Response(null, { status: 204, headers: cors(origin) });
+  }
+  if (what && req.method === 'DELETE') { await box.inDrop(what); return json({ ok: true }, 200, origin); }
+  return json({ error: 'method' }, 405, origin);
+}
+
 export default {
   async fetch(req, env, ctx) {
     const origin = req.headers.get('Origin');
@@ -390,6 +456,8 @@ export default {
       }
       return json({ error: 'not found' }, 404, origin);
     }
+    const im = path.match(/^\/in\/([0-9a-f]{32})(?:\/(\w{2,8}))?$/);
+    if (im) return inbox(req, env, ctx, origin, im[1], im[2]);
     const pm = path.match(/^\/g\/([\w-]{8,40})\/photo\/([\w-]{6,40})$/);
     if (pm) {
       const key = req.headers.get('X-Key') || '';

@@ -2,6 +2,7 @@
 // engine. Nothing leaves the machine: the sync server is played by the same merge code.
 //   PLAYWRIGHT_CORE=/path/to/node_modules/playwright-core node tests/ui/run.mjs [name filter]
 //   PAGES=3: pages open at once. PART=1/2: the first half. Tests named "file:" share a PDF, run them together.
+import fsp from 'node:fs/promises';
 import http from 'node:http';
 import { readFile } from 'node:fs/promises';
 import { createRequire } from 'node:module';
@@ -25,6 +26,18 @@ const base = `http://127.0.0.1:${srv.address().port}/`;
 const T0 = 1700000000000;
 const person = (id, name) => ({ id, name, phone: '', upi: '', createdAt: T0, updatedAt: T0 });
 const named = (s, r = {}) => { for (const id in r) s.people[id].name = r[id]; return s; };
+// The bill readers are downloaded once and kept, so slow internet does not decide a test. Their addresses carry the version.
+const KEPT = path.join(process.env.HOME, '.cache/hisaab-tests');
+async function reader(route) {
+  const url = route.request().url().split('?')[0], file = path.join(KEPT, url.replace(/[^\w.-]+/g, '_'));
+  let body = await readFile(file).catch(() => null);
+  if (!body) {
+    const r = await fetch(url); if (!r.ok) return route.abort();
+    body = Buffer.from(await r.arrayBuffer());
+    await fsp.mkdir(KEPT, { recursive: true }); await fsp.writeFile(file + process.pid, body); await fsp.rename(file + process.pid, file);
+  }
+  await route.fulfill({ body, contentType: /js$/.test(url) ? 'text/javascript' : /wasm$/.test(url) ? 'application/wasm' : 'application/octet-stream', headers: { 'Access-Control-Allow-Origin': '*' } }).catch(() => {});
+}
 const seed = (over = {}) => (over.newPhone ? { v: 1, me: null, people: {}, groups: {}, expenses: {}, comments: {}, history: {}, settings: { theme: 'dark', cur: '₹', persistAsked: true, flags: { telemetry: false } } } : over.bare ? { v: 1, me: 'me1', people: { me1: person('me1', over.meName || 'Namit') }, groups: {}, expenses: {}, comments: {}, history: {}, settings: { theme: 'dark', cur: '₹', persistAsked: true, flags: { telemetry: false } } } : {
   v: 1, me: over.me || 'me1', lastGroup: 'g1', comments: {}, history: {},
   people: Object.fromEntries([['me1', 'Namit'], ['dee1', 'Deepak'], ['pri1', 'Priya'], ['rah1', 'Rahul']].map(([i, n]) => [i, person(i, n)])),
@@ -37,7 +50,7 @@ const exp = (id, paid, owed) => ({ id, gid: 'g1', kind: 'expense', desc: 'Lunch'
 const fakeSR = (opt) => {
   window.__sr = { all: [], starts: 0, live: 0, opt };
   // An iPhone lets go of the microphone a moment after a session ends; one started before that hears nothing.
-  if (opt.ios) Object.defineProperty(navigator, 'vendor', { get: () => 'Apple Computer, Inc.' });
+  if (opt.ios) Object.defineProperty(navigator, 'vendor', { get: () => 'Apple Computer, Inc.' }), Object.defineProperty(navigator, 'userAgent', { get: () => 'Mozilla/5.0 (iPhone; CPU iPhone OS 26_2 like Mac OS X)' });
   class SR extends EventTarget {
     start() {
       const S = window.__sr;
@@ -90,7 +103,7 @@ async function run(name, o, fn) {
   const server = { data: o.remote || null, cut: o.cut };
   await ctx.route((u) => !u.href.startsWith(base), async (route) => {
     const q = route.request();
-    if (o.net && /cdn\.jsdelivr\.net|tessdata/.test(q.url())) return route.continue(); // the readers themselves
+    if (o.net && /cdn\.jsdelivr\.net|tessdata/.test(q.url())) return reader(route); // the readers themselves
     if (!/\/g\/\w+$/.test(new URL(q.url()).pathname) || !o.live || server.cut) { server.failed = (server.failed || 0) + 1; return route.abort(); }
     server.posts = (server.posts || 0) + 1;
     const b = q.postDataJSON();
@@ -1180,6 +1193,55 @@ t('offline: an expense waits with a mark, and goes by itself once the connection
   assert.ok(await until(h, () => sentNames(h).includes('Chai'), 5000), 'sent by itself');
   assert.ok(await until(h, async () => !(await box.isVisible())), 'the note goes away');
   assert.equal(await h.page.locator('.wait:visible').count(), 0);
+});
+// The server's part of the Share menu, with pictures waiting.
+const shareServer = async (h, files, pic) => {
+  const jpg = pic || await readFile(path.join(ROOT, 'assets/sample-bill.jpg')), cors = { 'Access-Control-Allow-Origin': '*', 'Access-Control-Expose-Headers': 'X-File', 'Access-Control-Allow-Methods': 'GET, POST, DELETE', 'Access-Control-Allow-Headers': 'Content-Type' }, seen = [];
+  await h.page.context().route(/workers\.dev\/in\//, (r) => {
+    const m = r.request().method(), id = r.request().url().split('/').pop(); if (m !== 'OPTIONS') seen.push(m);
+    if (m === 'DELETE') files.splice(files.indexOf(id), 1);
+    return m === 'GET' ? (files.length ? r.fulfill({ body: jpg, contentType: 'image/jpeg', headers: { ...cors, 'X-File': files[0] } }) : r.fulfill({ status: 204, headers: cors })) : r.fulfill({ json: { ok: true }, headers: cors });
+  });
+  return seen;
+};
+const INBOX = { at: '#/groups', settings: { inbox: 'c'.repeat(32), inboxPush: '' } };
+t('share menu: a picture sent from another app opens the add screen and is read, one after the other', INBOX, async (h) => {
+  const files = ['f1', 'f2'], seen = await shareServer(h, files);
+  await h.page.evaluate(() => { location.hash = '#/'; });
+  assert.ok(await until(h, async () => /^#\/add\?shared=1/.test(await h.page.evaluate(() => location.hash)))); assert.deepEqual(files, ['f2']);
+  assert.ok(await until(h, () => h.page.locator('#save').isVisible())); assert.ok(seen.includes('DELETE'));
+  await h.tick(3000); assert.deepEqual(files, ['f2'], 'the next one waits while this one is open');
+  await h.page.evaluate(() => { location.hash = '#/'; }); assert.ok(await until(h, () => !files.length));
+});
+t('share menu: its message opened first finds the picture on the server', INBOX, async (h) => {
+  const files = ['f1']; await shareServer(h, files);
+  await h.page.evaluate(() => { location.hash = '#/add?shared=1'; });
+  assert.ok(await until(h, () => !files.length)); assert.ok(await until(h, () => h.page.evaluate(() => !!document.querySelector('#scan, .scan, [id^=scan]'))));
+});
+// A "payment done" screen at the size of an iPhone screenshot, in the browser's own fonts.
+const payScreen = async (h, dark) => {
+  const p = await h.page.context().newPage(); await p.setViewportSize({ width: 1290, height: 2796 });
+  await p.setContent(`<body style="margin:0;font:48px -apple-system,Helvetica;text-align:center;${dark ? 'background:#111;color:#fff' : 'background:#fff;color:#111'}"><div style="font-size:40px;text-align:left;padding:60px 90px">12:18</div><div style="margin-top:260px;font-size:64px;color:${dark ? '#6d6' : '#0a7d32'}">Paid Successfully</div><div style="font-size:170px;font-weight:700;margin:50px">₹250</div><div>Rupees Two Hundred Fifty Only</div><div style="text-align:left;padding:120px 90px;line-height:1.9"><div>To: Chai Point</div><div style="opacity:.6">UPI ID: chaipoint@paytm</div><div style="margin-top:60px">From: Namit Jain</div><div style="opacity:.6">HDFC Bank - 1234</div><div style="margin-top:60px">UPI Ref No: 700212345678</div></div></body>`);
+  const b = await p.screenshot({ type: 'jpeg', quality: 80 }); await p.close(); return b;
+};
+for (const dark of [false, true]) t(`share menu: a payment screen becomes an expense, ${dark ? 'dark' : 'light'}`, { ...INBOX, net: true }, async (h) => {
+  await shareServer(h, ['f1'], await payScreen(h, dark));
+  await h.page.evaluate(() => { location.hash = '#/'; });
+  assert.ok(await until(h, () => h.page.locator('#keepf').isVisible()));
+  const said = h.page.getByText(/Payment of ₹250 found/); for (let i = 0; i < 60 && !(await said.isVisible()); i++) { await h.page.waitForTimeout(400); await h.tick(300); }
+  if (process.env.PAYSHOT) await h.page.screenshot({ path: process.env.PAYSHOT + (dark ? 'd' : 'l') + '.png', fullPage: true });
+  assert.ok(await said.isVisible(), (await h.page.locator('#app').innerText()).slice(0, 600));
+  const e = await saved(h); assert.equal(e.amount, 25000); assert.match(e.desc, /chai point/i);
+});
+t('share menu: a form in use is left alone', { ...INBOX, at: '#/add' }, async (h) => {
+  const files = ['f1']; await shareServer(h, files); await h.page.evaluate(() => document.dispatchEvent(new Event('visibilitychange'))); await h.tick(3000); assert.deepEqual(files, ['f1']);
+});
+t('share menu: Settings on an iPhone gives the code, and nobody without one asks the server', { at: '#/settings', sr: { ios: true } }, async (h) => {
+  const seen = await shareServer(h, []); await h.tick(2000); assert.deepEqual(seen, []);
+  await h.page.context().grantPermissions(['clipboard-read', 'clipboard-write']);
+  await h.page.getByRole('button', { name: 'Copy my code' }).click(); await h.page.locator('.toast').waitFor();
+  assert.match(await h.page.locator('.toast').innerText(), /Code copied/); assert.match((await h.state()).settings.inbox, /^[0-9a-f]{32}$/);
+  assert.equal(await h.page.evaluate(() => navigator.clipboard.readText()), (await h.state()).settings.inbox);
 });
 t('offline: Retry sends at once, and a lost answer does not make it double', waiting, async (h) => {
   const box = h.page.locator('#wait');
