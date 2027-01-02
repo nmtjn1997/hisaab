@@ -891,7 +891,7 @@ t('trip: shows whose turn it is, and the switch hides it', { expenses: { e1: exp
   assert.doesNotMatch(await h.page.locator('#view').innerText(), /turn to pay/);
 });
 t('trip: Simple hides the extras, Everything brings them back', { at: '#/settings' }, async (h) => {
-  await h.page.locator('[data-p=simple]').click(); await h.page.waitForSelector('[data-p=simple][aria-selected=true]'); assert.equal(await h.page.locator('#nav a').count(), 4);
+  await h.page.locator('[data-p=simple]').click(); await h.page.waitForSelector('[data-p=simple][aria-selected=true]'); assert.equal(await h.page.locator('#nav a').count(), 5); assert.equal(await h.page.locator('#nav a[href="#/search"]').count(), 1);
   await h.page.waitForTimeout(300); await h.page.locator('[data-p=all]').click(); await h.page.waitForSelector('[data-p=all][aria-selected=true]'); assert.equal(await h.page.locator('#nav a').count(), 5);
   assert.equal((await h.state()).settings.flags.telemetry, false, 'the stats choice is not touched');
 });
@@ -2027,6 +2027,13 @@ t('all: a question gets its answer, other words search, and the answer leads on'
   assert.match(await say('how much on travel'), /₹6,340[\s\S]*40 expenses/); assert.match(await say('who paid the most'), /Deepak[\s\S]*paid ₹9,600/); assert.match(await say('Bill 77'), /Bill 77/); assert.match(await say('unicorn'), /Nothing for/);
   assert.match(await say('where did the money go'), /Food and drinks/); await h.page.locator('[data-fc=food]').click(); await h.tick(250); assert.equal(await h.page.locator('#ares a.row').count(), 80); assert.equal(await h.page.locator('[data-f=c]').inputValue(), 'food');
   await goTo(h, '#/search?q=' + encodeURIComponent('how much on travel')); assert.match(await h.page.locator('#sres').innerText(), /₹6,340/); await h.page.getByText('Sort and filter these').click(); await h.page.waitForSelector('#aq'); assert.equal(await h.page.locator('#aq').inputValue(), 'how much on travel');
+});
+
+for (const insights of [true, false]) for (const width of [320, 390]) t(`bar: the plus is in the middle, Insights ${insights ? 'on' : 'off'}, ${width} px`, { flags: { insights }, settings: { flags: { insights } } }, async (h) => {
+  await h.page.setViewportSize({ width, height: 800 }); await h.page.evaluate((on) => { const s = JSON.parse(localStorage.getItem('hisaab:v1')); s.settings.flags = { ...s.settings.flags, insights: on }; localStorage.setItem('hisaab:v1', JSON.stringify(s)); }, insights); await h.page.reload(); await h.page.waitForSelector('.fab');
+  const x = await h.page.locator('#nav a').evaluateAll((a) => a.map((e) => { const b = e.getBoundingClientRect(); return b.x + b.width / 2; }));
+  assert.equal(x.length, 5); assert.ok(Math.abs(x[2] - width / 2) < 1, `plus at ${x[2]} of ${width}`);
+  await h.page.locator('#nav a').last().click(); await h.tick(400); assert.match(await h.page.evaluate(() => location.hash), insights ? /stats/ : /search/);
 });
 
 // Each case has its own browser context, so four at a time do not see each other.

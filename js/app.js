@@ -598,10 +598,9 @@ async function render() {
     ? `<a class="icon-btn" href="#${v.back}" aria-label="Back" data-back>${icon('back')}</a><h1>${esc(v.title)}</h1>${reloadBtn(path)}${v.actions || ''}`
     : `<div class="brand" style="flex:1"><span class="logo">h</span><h1>${esc(v.title || 'Hisaab')}</h1></div>${reloadBtn(path)}${v.actions || ''}`;
   const tab = v.tab || '';
-  nav.style.gridTemplateColumns = `repeat(${flag('insights') ? 5 : 4}, 1fr)`;
   nav.innerHTML = [
-    ['home', '/', 'home', 'Home'], ['groups', '/groups', 'users', 'Groups'], ['add', '/add', 'plus', 'Add'], ['people', '/people', 'user', 'People'], ['stats', '/stats', 'chart', 'Insights'],
-  ].filter(([k]) => k !== 'stats' || flag('insights')).map(([k, h, ic, l]) => k === 'add'
+    ['home', '/', 'home', 'Home'], ['groups', '/groups', 'users', 'Groups'], ['add', '/add', 'plus', 'Add'], ['people', '/people', 'user', 'People'], flag('insights') ? ['stats', '/stats', 'chart', 'Insights'] : ['search', '/search', 'search', 'Search'], // always five, so the plus stays in the middle
+  ].map(([k, h, ic, l]) => k === 'add'
     ? `<a href="#/add${st().lastGroup ? '?g=' + st().lastGroup : ''}" aria-label="Add expense"><span class="fab">${icon(ic)}</span></a>`
     : `<a href="#${h}" ${tab === k ? 'aria-current="page"' : ''}>${tab === k ? '<i class="ind"></i>' : ''}${icon(ic)}<span>${l}</span></a>`).join('');
   const place = changed ? null : scrollY > 0 && placeNow();
@@ -1262,7 +1261,7 @@ function viewSearch() {
   const q = Q.get('q') || '';
   const recent = st().settings.recentSearches || [];
   return {
-    title: 'Search', back: '/',
+    title: 'Search', tab: 'search', back: '/',
     html: `<div class="quick" style="margin-top:4px">${icon('search', 'sm')}<input id="sq" type="search" enterkeyhint="search" placeholder="Safari, Deepak, 500, petrol…" value="${esc(q)}" aria-label="Search all groups" autocomplete="off"></div>
       <div id="sres" aria-live="polite"></div>`,
     mount(v) {
