@@ -11,7 +11,7 @@ import { createVoice } from './voice.js';
 import { searchAll, highlight, plainQuery } from './search.js';
 import { describe as describeHist, revertPatch, FLAG_TEXT } from './history.js';
 import { initTelemetry, track, reportError } from './telemetry.js';
-import { dueRepeats, nextRepeat, repeatMoney, leftBy } from './repeat.js';
+import { dueRepeats, nextRepeat, repeatMoney, leftBy, familyLeft } from './repeat.js';
 import { FLAGS, FLAG_GROUPS, EXTRAS, loadFlagDefaults, flagDefault } from './flags.js';
 import { readTravel, comingUp, nightsOf, cityOf, tripName } from './travel.js';
 import { CURS } from './merge.js';
@@ -105,11 +105,13 @@ const isAdminPid = (gid, pid) => { const l = st().groups[gid]?.live; return !!l?
 // A phone still waiting for an admin to confirm who it is can only add new entries.
 const canEditExp = (e) => !!e && (isAdmin(e.gid) || (!st().groups[e.gid]?.live?.wants && !st().groups[e.gid]?.live?.rejected && (!e.by || S.headOf(e.gid, e.by) === S.headOf(e.gid, st().me))));
 // Take someone out of a group; in a live group their admin rights go too.
+/** Takes someone out of a group. Returns what puts them back, with the family as it was. */
 function dropMember(gid, id) {
-  const l = st().groups[gid].live;
+  const g = st().groups[gid], l = g.live, was = familyLeft(g, id) && { families: g.families, weights: g.weights };
   if (l?.admins?.includes(id)) l.pendingRoles = { admins: { [Sync.remoteId(gid, id)]: false } };
   S.newHead(gid, id);
   S.removeMember(gid, id);
+  return () => { S.addMember(gid, id); if (was) { Object.assign(g, was); S.settingsChanged(g); } };
 }
 // ---------- families ----------
 /** Who a person's share goes to. Somebody still waiting to be confirmed already counts with the family they named, so nobody pays for one more. */
@@ -126,6 +128,8 @@ function partyName(gid, id, you = true, by = S.headOf) {
 }
 const namesOf = (ids) => ids.map((id) => S.firstName(id)).join(' and ');
 const myFamily = (gid) => familyOf(gid, st().me).length > 1;
+/** When this person opened the group on a phone of their own: a time, 0 for an unknown day, null for only a name. Undefined: not known (not live, or not synced yet). */
+const joinedAt = (gid, id) => { const l = st().groups[gid]?.live; return l?.key && l.joined ? l.joined[id] ?? null : undefined; };
 const ADMIN_ONLY = 'Only group admins can do this';
 const owesIn = (gid) => (id) => !!st().groups[gid] && (S.groupBalances(gid)[S.partyOf(gid, id)] || 0) < 0;
 const peopleArr = () => Object.values(st().people).filter((p) => !p.deleted).map((p) => (p.id === st().me ? { ...p, aliases: ['me'] } : p));
@@ -266,9 +270,9 @@ function repeatNext(e, g) {
 }
 // What removing someone does to the group's repeating expenses, in one line.
 function repeatNote(gid, id) {
-  const on = S.groupExpenses(gid).filter((e) => e.repeat && !e.repeat.until && !e.repeatOf && !e.deleted && (e.owed[id] || e.paid[id]));
+  const on = S.groupExpenses(gid).filter((e) => e.repeat && !e.repeat.until && !e.repeatOf && !e.deleted && (e.owed[id] || e.paid[id])), kin = familyLeft(st().groups[gid], id);
   const names = (l) => l.map((e) => e.desc).slice(0, 3).join(', '), stop = on.filter((e) => e.paid[id]), go = on.filter((e) => !e.paid[id]);
-  return [go.length ? `${names(go)}: from now on split between the others.` : '', stop.length ? `${names(stop)}: stops repeating, because they pay it.` : ''].filter(Boolean).join(' ');
+  return [go.length ? `${names(go)}: from now on ${kin ? `${S.pname(kin)} takes their share` : 'split between the others'}.` : '', stop.length ? `${names(stop)}: stops repeating, because they pay it.` : ''].filter(Boolean).join(' ');
 }
 // Add any repeating expenses that came due while the app was closed.
 function runRepeats(quiet) {
@@ -933,13 +937,16 @@ function viewGroup(gid, tab = 'expenses') {
   } else {
     const ids = partiesOf(gid).flatMap((p) => memberList(gid).filter((id) => S.partyOf(gid, id) === p).sort((x, y) => (x === p ? -1 : y === p ? 1 : 0)));
     const b = S.groupBalances(gid);
-    body = `<div class="list" style="margin-top:14px">${ids.map((id) => { const p = contactOf(id); return `<div class="prow" ${swipePerson(gid, id)}><a class="row" href="#/p/${id}">${av(id)}<div class="main"><div class="t">${esc(S.pname(id))}${id === me ? ' <span class="faint small">(you)</span>' : ''}${isAdminPid(gid, id) ? ' <span class="tag a" style="font-size:11px;padding:2px 8px">Admin</span>' : ''}</div><div class="s">${S.headOf(gid, id) !== id ? `in ${S.headOf(gid, id) === me ? 'your' : `${esc(S.firstName(S.headOf(gid, id)))}'s`} family · ` : unitOf(gid, id) !== id ? `waiting for an admin to confirm the family · ` : ''}${unitOf(gid, id) === id && countsAs(gid, id) > 1 ? `counts as ${countsAs(gid, id)} · ` : ''}${p.phone ? esc(p.phone) : 'no phone'}${p.upi ? ' · UPI ✓' : ''}</div></div><div class="end ${b[id] > 0 ? 'pos' : b[id] < 0 ? 'neg' : 'faint'}"><div class="v">${b[id] ? money(Math.abs(b[id])) : ''}</div></div></a>${personDots(gid, id)}</div>`; }).join('')}</div>
+    const joinedText = (at) => (at === undefined ? '' : at === null ? '<span style="color:var(--warn)">Only a name, not joined</span>' : at ? `Joined ${fmtDate(at).replace(/^(Today|Yesterday)$/, (d) => d.toLowerCase())}` : 'Joined');
+    const inN = ids.filter((id) => joinedAt(gid, id) != null).length;
+    const toInvite = ids.filter((id) => id !== me && joinedAt(gid, id) == null);
+    body = `${ids.length && joinedAt(gid, me) !== undefined ? `<p class="small muted" id="joined" style="margin:14px 4px 0"><b style="color:var(--text)">${inN} of ${ids.length} joined</b> from their own phone${inN < ids.length ? '. The others are names someone added.' : '.'}</p>` : ''}<div class="list" style="margin-top:14px">${ids.map((id) => { const p = contactOf(id); return `<div class="prow" ${swipePerson(gid, id)}><a class="row" href="#/p/${id}">${av(id)}<div class="main"><div class="t">${esc(S.pname(id))}${id === me ? ' <span class="faint small">(you)</span>' : ''}${isAdminPid(gid, id) ? ' <span class="tag a" style="font-size:11px;padding:2px 8px">Admin</span>' : ''}</div><div class="s">${`${joinedAt(gid, id) === undefined ? '' : joinedText(joinedAt(gid, id)) + ' · '}${S.headOf(gid, id) !== id ? `in ${S.headOf(gid, id) === me ? 'your' : `${esc(S.firstName(S.headOf(gid, id)))}'s`} family · ` : unitOf(gid, id) !== id ? `waiting for an admin to confirm the family · ` : ''}${unitOf(gid, id) === id && countsAs(gid, id) > 1 ? `counts as ${countsAs(gid, id)} · ` : ''}${[p.phone ? esc(p.phone) : joinedAt(gid, id) === undefined ? 'no number' : '', p.upi ? 'UPI ✓' : ''].filter(Boolean).join(' · ')}`.replace(/ · $/, '')}</div></div><div class="end ${b[id] > 0 ? 'pos' : b[id] < 0 ? 'neg' : 'faint'}"><div class="v">${b[id] ? money(Math.abs(b[id])) : ''}</div></div></a>${personDots(gid, id)}</div>`; }).join('')}</div>
       ${flag('weights') && isAdmin(gid) && ids.length > 1 ? `<button class="btn block" style="margin-top:12px" data-act="weights" data-g="${gid}">${icon('users', 'sm')} Couples and families</button>` : ''}
       ${isAdmin(gid) ? `<form class="quick" id="addm" style="margin-top:14px"><input name="n" placeholder="Add people: Amit, Sneha" autocomplete="off" aria-label="Add people"><button class="mic" type="submit" aria-label="Add">${icon('plus')}</button></form>
       <div class="chips" style="margin-top:10px">${peopleFor(ids).filter((p) => !ids.includes(p.id)).slice(0, 12).map((p) => `<button class="chip new" data-act="addMember" data-g="${gid}" data-id="${p.id}">${av(p.id)}${esc(p.name)}</button>`).join('')}</div>
       ${hasContacts() ? `<button class="btn block" style="margin-top:10px" data-act="contactsToGroup" data-g="${gid}">${icon('phone', 'sm')} Add from contacts</button>` : ''}
-      ${flag('liveGroups') && ids.length > 1 ? `<h2 class="h2">Invite to join</h2><p class="faint small" style="margin:-4px 4px 10px">They open the link, see every expense and can add their own. No sign-up.</p>
-      <div class="chips">${ids.filter((id) => id !== me).map((id) => `<button class="chip" data-act="invitePerson" data-g="${gid}" data-id="${id}">${av(id)}${esc(S.firstName(id))} ${icon(contactOf(id).phone ? 'whatsapp' : 'share', 'sm')}</button>`).join('')}</div>` : ''}
+      ${flag('liveGroups') && toInvite.length ? `<h2 class="h2">Invite to join</h2><p class="faint small" style="margin:-4px 4px 10px">They open the link, see every expense and can add their own. No sign-up.</p>
+      <div class="chips">${toInvite.map((id) => `<button class="chip" data-act="invitePerson" data-g="${gid}" data-id="${id}">${av(id)}${esc(S.firstName(id))} ${icon(contactOf(id).phone ? 'whatsapp' : 'share', 'sm')}</button>`).join('')}</div>` : ''}
       <button class="btn block" style="margin-top:16px" data-act="inviteGroup" data-g="${gid}">${icon('link', 'sm')} ${flag('liveGroups') ? 'Share the group link' : 'Share a copy of this group'}</button>
       <p class="faint small" style="margin:8px 4px">People do not need to join. Add names, track everything yourself, and share a summary or link when you want.</p>` : `<div class="note" style="margin-top:14px">${icon('user', 'sm')} You are a member. You can add expenses and edit your own. Admins (${(st().groups[gid].live?.admins || []).filter((p) => p !== st().me).map((p) => esc(S.firstName(p))).join(', ') || 'the creator'}) add or remove people and change older entries.</div>`}`;
   }
@@ -1156,7 +1163,7 @@ function personSheet(id, onDone) {
     el.querySelector('[data-del]')?.addEventListener('click', () => {
       const name = S.firstName(id), all = idsOf(id), knows = (gid, k) => memberList(gid).includes(k);
       const mine = Object.values(st().groups).filter((g) => !g.deleted && all.some((k) => g.members.includes(k)));
-      const due = (g) => { const b = S.groupBalances(g.id); return all.map((k) => b[k]).find(Boolean); }, open = mine.find(due);
+      const due = (g) => { const b = S.groupBalances(g.id); return all.filter((k) => { const kin = familyLeft(g, k); return !kin || all.includes(kin); }).map((k) => b[k]).find(Boolean); }, open = mine.find(due);
       if (open) {
         const n = due(open);
         confirmSheet(`Settle up with ${name} first`, `${name} still ${n > 0 ? 'gets back' : 'owes'} ${fmt(Math.abs(n), gcur(open.id))} in ${open.name}. Record the payment there, then delete.`, 'Open balances', () => go(`/g/${open.id}/balances`), false);
@@ -1167,11 +1174,11 @@ function personSheet(id, onDone) {
       confirmSheet(`Delete ${S.pname(id)}?`, 'They leave all your groups. Old expenses keep their name.', 'Delete', () => {
         const from = mine.flatMap((g) => all.filter((k) => knows(g.id, k)).map((k) => [g.id, k]));
         const mark = (deleted) => { for (const k of all) Object.assign(st().people[k], { deleted, updatedAt: Date.now() }); };
-        from.forEach(([gid, k]) => dropMember(gid, k));
+        const back = from.map(([gid, k]) => dropMember(gid, k));
         mark(true);
         S.save();
         go('/people');
-        toast(`${name} deleted`, { action: 'Undo', onAction: () => { mark(false); from.forEach(([gid, k]) => S.addMember(gid, k)); S.save(); render(); } });
+        toast(`${name} deleted`, { action: 'Undo', onAction: () => { mark(false); back.reverse().forEach((f) => f()); S.save(); render(); } });
       });
     });
   });
@@ -1483,7 +1490,9 @@ function hear(t) {
   } else {
     t = fixSaid(t, parseCtx());
     const soFar = saidSoFar();
-    if (release(t).onTop) draft.text = soFar;
+    const own = draft.text.trim() || !soFar ? null : parseExpense(t, parseCtx());
+    // Nothing said yet about a bill typed by hand: "200 less" and "Deepak owes 600" need its amount. A new amount, alone or with a name, does not.
+    if (release(t).onTop || (own && !/^[\s₹\d.,]+$/u.test(t) && (/^\s*₹?\s*[\d,.]+\s*(?:rupees|rs\.?)?\s*(?:less|more|extra|kam|zyada|jyada|aur)\b/iu.test(t) || !(own.slots.what === 'ok' && own.slots.amount === 'ok')))) draft.text = soFar;
     draft.text = sayAgain(draft.text, t, parseCtx()) ?? (draft.text.trim() ? draft.text.trim() + ', ' + t : t);
   }
   if (draft.text.trim()) applyParse();
@@ -2762,11 +2771,11 @@ function payWith(who, gid) {
 }
 /** Take someone out of the group, after asking. */
 function askRemove(gid, id) {
-  const g = st().groups[gid], adm = isAdminPid(gid, id), bal = S.groupBalances(gid)[id] || 0;
-  confirmSheet(`Remove ${S.pname(id)}?`, `${bal ? `They still ${bal > 0 ? 'get back' : 'owe'} ${money(Math.abs(bal))} in this group.` : 'They will no longer show in this group.'} ${repeatNote(gid, id)}`.trim(), 'Remove', () => {
-    dropMember(gid, id);
+  const g = st().groups[gid], adm = isAdminPid(gid, id), bal = S.groupBalances(gid)[id] || 0, kin = familyLeft(g, id);
+  confirmSheet(`Remove ${S.pname(id)}?`, `${kin ? `What the family owes or gets back stays with ${S.pname(kin)}.` : bal ? `They still ${bal > 0 ? 'get back' : 'owe'} ${money(Math.abs(bal))} in this group.` : 'They will no longer show in this group.'} ${repeatNote(gid, id)}`.trim(), 'Remove', () => {
+    const back = dropMember(gid, id);
     render();
-    toast(`${S.firstName(id)} removed`, { action: 'Undo', onAction: () => { S.addMember(gid, id); if (adm) g.live.pendingRoles = { admins: { [Sync.remoteId(gid, id)]: true } }; S.save(); render(); } });
+    toast(`${S.firstName(id)} removed`, { action: 'Undo', onAction: () => { back(); if (adm) g.live.pendingRoles = { admins: { [Sync.remoteId(gid, id)]: true } }; S.save(); render(); } });
   });
 }
 /** Holding the plus button: the ways to add something. */

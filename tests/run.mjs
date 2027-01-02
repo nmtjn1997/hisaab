@@ -22,7 +22,13 @@ const P = (t, c = ctx) => {
   return d;
 };
 let n = 0;
-const t = (name, fn) => { try { fn(); n++; } catch (e) { console.error('FAIL', name, '\n ', e.message); process.exitCode = 1; } };
+const failed = (name, e) => { console.error('FAIL', name, '\n ', e.message); process.exitCode = 1; };
+// Tests that wait run one by one at the end of the file, when nothing else holds the thread.
+const waiting = [];
+const t = (name, fn) => {
+  if (fn.constructor.name === 'AsyncFunction') return void waiting.push([name, fn]);
+  try { assert.equal(fn()?.then, undefined, 'a test that returns a promise must be async'); n++; } catch (e) { failed(name, e); }
+};
 
 t('even split default whole group', () => {
   const d = P('Dinner 800');
@@ -953,7 +959,7 @@ t('nudges: owed 7+ days and not reminded this week', () => {
   assert.deepEqual([100, 499, 500, 600].map((n) => { const [x] = dueNudges({ r: 700 - n }, [...lent, back(n)], 'me', {}, now); return [x.days, x.due]; }), [[30, true], [30, true], [12, true], [12, true]]);
 });
 
-import { admit, guard, applyRoleOps, adminPids, pendingClaims, askFamily, familyAsks } from '../js/access.js';
+import { admit, guard, applyRoleOps, adminPids, pendingClaims, askFamily, familyAsks, joinedPids } from '../js/access.js';
 t('roles: creator is admin, members add and edit only their own', () => {
   let acc = admit(null, 'devA', 'namit', true);
   acc = admit(acc, 'devB', 'deepak', false);
@@ -985,6 +991,21 @@ t('roles: creator is admin, members add and edit only their own', () => {
   const ok = applyRoleOps(late, { approve: ['devC'] }, A);
   assert.equal(ok.devC.pid, 'namit');
   assert.equal(applyRoleOps(late, { approve: ['devC'] }, B).devC.pid, null); // members cannot approve
+});
+
+t('roles: only people with a phone of their own count as joined', () => {
+  let acc = admit({}, 'devA', 'namit', true);
+  acc.devA.at = 50;
+  acc = admit(acc, 'devB', 'deepak', false);
+  acc = admit(acc, 'devV', null, false);                    // only looking, has not said who
+  acc = admit(acc, 'devC', 'namit', false);                 // waits for an admin
+  acc = applyRoleOps(acc, { admins: { jeeju: true } }, { pid: 'namit', admin: true }); // made admin, never opened it
+  assert.deepEqual(joinedPids(acc), { namit: 50, deepak: acc.devB.at });
+  acc = applyRoleOps(acc, { approve: ['devC'] }, { pid: 'namit', admin: true });
+  assert.equal(joinedPids(acc).namit, 50);                  // a second phone keeps the first day
+  assert.ok(!/dev/.test(JSON.stringify(joinedPids(acc))));  // never the phones' keys
+  assert.deepEqual(joinedPids({ devO: { pid: 'old', admin: true } }), { old: 0 });
+  assert.deepEqual(joinedPids(null), {});
 });
 
 t('roles: promoting someone who has not joined yet sticks, and their phone becomes admin', () => {
@@ -1292,6 +1313,81 @@ t('two admins: both removals survive and reach both phones', () => {
   assert.deepEqual([...st.groups.two.removed].sort(), ['p', 'q']);
 });
 
+t('money between one person and "us" is a payment, unless it was for something', () => {
+  const c = { people: [{ id: 'n', name: 'Namit', aliases: ['me'] }, { id: 'd', name: 'Deepak' }, { id: 'z', name: 'Zoya' }], members: ['n', 'd', 'z'], me: 'n' };
+  const read = (text) => { const r = parseExpense(text, c); return [r.kind === 'settle' ? 'payment' : 'expense', Object.keys(r.paid).join(), r.kind === 'settle' ? Object.keys(r.split.parts).join() : '', r.amount]; };
+  for (const text of ['Deepak gave us 500', 'Deepak paid us back 500', 'Deepak gave 500 to us', 'Deepak ne hume 500 diye', 'Deepak ne humko 500 wapas diye']) assert.deepEqual(read(text), ['payment', 'd', 'n', 50000], text);
+  for (const text of ['we gave Deepak 500', 'humne Deepak ko 500 diye']) assert.deepEqual(read(text), ['payment', 'n', 'd', 50000], text);
+  for (const text of ['Deepak gave us 500 for petrol', 'Deepak paid 500 for us all', 'Deepak bought us lunch 500']) assert.deepEqual(read(text), ['expense', 'd', '', 50000], text);
+});
+t('a smaller share said after the bill is that share, and the rest goes to whoever else shares', () => {
+  const c = { people: [{ id: 'n', name: 'Namit', aliases: ['me'] }, { id: 'd', name: 'Deepak' }, { id: 'z', name: 'Zoya' }, { id: 'a', name: 'Amit' }], members: ['n', 'd', 'z', 'a'], me: 'n' };
+  const all = { n: 30000, d: 10000, z: 30000, a: 30000 };
+  for (let again = 0; again < 2; again++) for (const [text, by, owed] of [['dinner 1000 paid by Zoya, only 100 for Deepak', 'z', all], ['dinner 1000, Deepak came late so only 100 for him', 'n', all], ['dinner 1000, Deepak ke liye sirf 100', 'n', all], ['dinner 1000 only 100 for Deepak because he came late', 'n', all],
+    ['Deepak paid 1000 for dinner, only 100 for me', 'd', { n: 10000, d: 30000, z: 30000, a: 30000 }], ['dinner 1000, only 100 each for Deepak and Zoya', 'n', { n: 40000, d: 10000, z: 10000, a: 40000 }],
+    ['dinner 1000 except Amit, only 100 for Deepak', 'n', { n: 45000, d: 10000, z: 45000 }], ['dinner 1000 for me, Deepak and Zoya, only 100 for Zoya', 'n', { n: 45000, d: 45000, z: 10000 }], ['dinner 1000, only 100 for Deepak and 200 for Zoya', 'n', { n: 35000, d: 10000, z: 20000, a: 35000 }], ['dinner 1000, Deepak ka sirf 100 aur Zoya ka 200', 'n', { n: 35000, d: 10000, z: 20000, a: 35000 }], ['dinner 1000 paid by Zoya, only 100 for Deepak and 200 for me', 'z', { n: 20000, d: 10000, z: 35000, a: 35000 }],
+    ['cab 500 only for Deepak', 'n', { d: 50000 }], ['juice only 100 for Deepak', 'n', { d: 10000 }]]) {
+    const r = parseExpense(text, c), got = Object.fromEntries(Object.entries(computeOwed(r.amount, r.split)).filter(([, v]) => v));
+    assert.deepEqual([Object.keys(r.paid).join(), got], [by, owed], text);
+  }
+});
+t('a person who had nothing is left out of the bill, and nobody called "nothing" is added', () => {
+  const c = { people: [{ id: 'n', name: 'Namit', aliases: ['me'] }, { id: 'd', name: 'Deepak' }, { id: 'z', name: 'Zoya' }, { id: 'a', name: 'Amit' }], members: ['n', 'd', 'z', 'a'], me: 'n' };
+  for (const [text, by, owed] of [['dinner 900, nothing for Zoya', 'n', 'a30000 d30000 n30000'], ['dinner 900, Zoya ne kuch nahi khaya', 'n', 'a30000 d30000 n30000'], ['dinner 900, nothing for Zoya, Zoya paid', 'z', 'a30000 d30000 n30000'], ['dinner 900, Deepak paid, nothing for me', 'd', 'a30000 d30000 z30000'],
+    ['dinner 900, I had nothing', 'n', 'a30000 d30000 z30000'], ['dinner 1000, only 100 for Deepak and nothing for Zoya', 'n', 'a45000 d10000 n45000'], ['dinner 900 for me, Deepak and Zoya, nothing for Zoya', 'n', 'd45000 n45000'], ['coke zero 60 for Zoya', 'n', 'z6000'], ['dinner 900 kuch nahi bacha', 'n', 'a22500 d22500 n22500 z22500']]) {
+    const r = parseExpense(text, c), got = Object.entries(computeOwed(r.amount, r.split)).filter(([, v]) => v).map(([k, v]) => k + v).sort().join(' ');
+    assert.deepEqual([Object.keys(r.paid).join(), got, r.newNames.length], [by, owed, 0], text);
+  }
+});
+t('two who paid, with "paid" said once, are both payers when that makes the bill', () => {
+  const c = { people: [{ id: 'n', name: 'Namit', aliases: ['me'] }, { id: 'd', name: 'Deepak' }, { id: 'z', name: 'Zoya' }], members: ['n', 'd', 'z'], me: 'n' };
+  for (const [text, paid] of [['dinner 900, Deepak paid 600 and Zoya only 300', { d: 60000, z: 30000 }], ['dinner 900, I paid 600 and Zoya only 300', { n: 60000, z: 30000 }], ['Deepak paid 300 and Zoya 600 for dinner', { d: 30000, z: 60000 }], ['dinner 900, 600 paid by Deepak and only 300 by Zoya', { d: 60000, z: 30000 }],
+    ['dinner 900, Deepak paid only 300, rest by me', { d: 30000, n: 60000 }], ['Deepak paid 900 and Zoya only 100', { d: 90000 }], ['Deepak paid 500 and Zoya 2 beers', { d: 50000 }]]) assert.deepEqual(parseExpense(text, c).paid, paid, text);
+});
+t('one room or two cabs is how many they took, not an amount, and "uske liye" is the one who was named', () => {
+  const c = { people: [{ id: 'n', name: 'Namit', aliases: ['me'] }, { id: 'd', name: 'Deepak' }, { id: 'z', name: 'Zoya' }], members: ['n', 'd', 'z'], me: 'n' };
+  for (const [text, by, owed] of [['hostel 3600 me and Zoya one room', 'n', { n: 180000, z: 180000 }], ['hotel 3600 me and Zoya 2 rooms 2 nights', 'n', { n: 180000, z: 180000 }], ['cab 640 me and Zoya one cab', 'n', { n: 32000, z: 32000 }], ['Deepak ne cab ka 640 diya sirf mere aur uske liye', 'd', { d: 32000, n: 32000 }]]) {
+    assert.equal(splitExpenses(text, c).length, 1, text); const r = parseExpense(text, c);
+    assert.deepEqual([Object.keys(r.paid).join(), computeOwed(r.amount, r.split), r.newNames.length], [by, owed, 0], text);
+  }
+  assert.equal(splitExpenses('room 1 2000, room 2 3000', c).length, 2);
+});
+t('one payer for a list of bills, and a treat shared by the others', () => {
+  const c = { people: [{ id: 'n', name: 'Namit', aliases: ['me'] }, { id: 'd', name: 'Deepak' }, { id: 'z', name: 'Zoya' }], members: ['n', 'd', 'z'], me: 'n' };
+  const payers = (text) => splitExpenses(text, c).map((x) => parseExpense(x, c)).map((r) => `${Object.keys(r.paid)}${r.amount / 100}/${Object.values(computeOwed(r.amount, r.split)).filter(Boolean).length}`).join(' ');
+  for (const [text, want] of [['Deepak paid cab 300, lunch 900 and tea 60', 'd300/3 d900/3 d60/3'], ['toll 95 and parking 50, Deepak paid', 'd95/3 d50/3'], ['lunch 900, dinner 1200, Zoya paid both', 'z900/3 z1200/3'],
+    ['cab 300 and Deepak paid dinner 500', 'n300/3 d500/3'], ['I paid cab 300, dinner 500 Deepak paid', 'n300/3 d500/3'], ['Zoya paid cab 300, Deepak paid dinner 500', 'z300/3 d500/3']]) assert.equal(payers(text), want, text);
+  for (const [text, want] of [["cake 900 for Deepak's birthday, split by others", 'n,z'], ['gift 900 for Zoya, rest of us will share', 'd,n'], ['cake 900 Deepak ka birthday, baaki sab denge', 'n,z'], ["cake 900 for Deepak's birthday", 'd,n,z'], ['dinner 900, Zoya 200, rest split by others', 'd,n,z']]) {
+    const r = parseExpense(text, c); assert.equal(Object.entries(computeOwed(r.amount, r.split)).filter(([, v]) => v).map(([k]) => k).sort().join(), want, text);
+  }
+});
+t('a day said once goes with every bill of the list, and so does the one who paid', () => {
+  const c = { people: [{ id: 'n', name: 'Namit', aliases: ['me'] }, { id: 'd', name: 'Deepak' }], members: ['n', 'd'], me: 'n' }, noon = (x) => new Date(x).setHours(12, 0, 0, 0);
+  const read = (text) => splitExpenses(text, c).map((x) => parseExpense(x, c)).map((r) => `${Object.keys(r.paid)}${r.amount / 100}-${r.date ? Math.round((noon(Date.now()) - noon(r.date)) / 864e5) : 0}`).join(' ');
+  for (const [text, want] of [['yesterday cab 300, dinner 500', 'n300-1 n500-1'], ['cab 300 and dinner 500 yesterday', 'n300-1 n500-1'], ['yesterday cab 300 and dinner 500, Deepak paid', 'd300-1 d500-1'], ['yesterday Deepak paid cab 300 and dinner 500', 'd300-1 d500-1'],
+    ['yesterday cab 300, today dinner 500', 'n300-1 n500-0'], ['cab 300, yesterday dinner 500', 'n300-0 n500-1'], ['yesterday dinner 900. cab 300', 'n900-1 n300-0']]) assert.equal(read(text), want, text);
+  assert.deepEqual(splitExpenses('12 dec cab 300, dinner 500, Deepak paid', c).map((x) => parseExpense(x, c)).map((r) => [Object.keys(r.paid).join(), new Date(r.date).getDate()]), [['d', 12], ['d', 12]]);
+});
+t('short forms: 50 50 without a dash, a price for each of a few things, and personal', () => {
+  const c = { people: [{ id: 'n', name: 'Namit', aliases: ['me'] }, { id: 'd', name: 'Deepak' }, { id: 'z', name: 'Zoya' }], members: ['n', 'd', 'z'], me: 'n' };
+  const read = (text) => splitExpenses(text, c).map((x) => parseExpense(x, c)).map((r) => `${Object.keys(r.paid)}${r.amount / 100} ${Object.entries(computeOwed(r.amount, r.split)).filter(([, v]) => v).map(([k, v]) => k + v / 100).sort().join(' ')}`).join(' | ');
+  for (const [text, want] of [['dinner 1600 with Deepak 50 50', 'n1600 d800 n800'], ['50 50 dinner 1600 with Deepak', 'n1600 d800 n800'], ['two cabs 300 and 600 paid by Deepak', 'd900 d300 n300 z300'], ['three tickets 300, 400 and 500 Zoya paid', 'z1200 d400 n400 z400'],
+    ['massage 2500 Zoya ka personal', 'n2500 z2500'], ['cab 300 and dinner 600', 'n300 d100 n100 z100 | n600 d200 n200 z200'], ['2 beers 300 and 2 pizzas 600', 'n300 d100 n100 z100 | n600 d200 n200 z200']]) assert.equal(read(text), want, text);
+});
+t('money handed over is a payment, and what one will pay is a share', () => {
+  const c = { people: [{ id: 'n', name: 'Namit', aliases: ['me'] }, { id: 'd', name: 'Deepak' }, { id: 'z', name: 'Zoya' }], members: ['n', 'd', 'z'], me: 'n' };
+  const read = (text) => { const r = parseExpense(text, c); return `${r.kind === 'settle' ? 'settle' : 'bill'} ${Object.keys(r.paid)}${r.amount / 100} ${Object.entries(computeOwed(r.amount, r.split)).filter(([, v]) => v).map(([k, v]) => k + v / 100).sort().join(' ')}`; };
+  for (const [text, want] of [['Deepak ko 500 de diye', 'settle n500 d500'], ['paytm kiya 350 Deepak ko', 'settle n350 d350'], ['cash 800 given to Zoya', 'settle n800 z800'], ['I owe Deepak 300 and paid him', 'settle n300 d300'],
+    ['Deepak gave me back the 250 he owed', 'settle d250 n250'], ["Zoya's 500 received", 'settle z500 n500'], ['Zoya ka 300 aa gaya', 'settle z300 n300'], ['Deepak ko chai ke 50 diye', 'bill n50 d50'],
+    ['dinner 1200, Zoya should pay 600', 'bill n1200 d300 n300 z600'], ['dinner 1200, Deepak owes 500', 'bill n1200 d500 n350 z350'], ['dinner 1200, 600 for Zoya', 'bill n1200 d300 n300 z600'], ['dinner 1200, Deepak paid not me', 'bill d1200 d400 n400 z400'], ['dinner 1200, Zoya will pay', 'bill z1200 d400 n400 z400']]) assert.equal(read(text), want, text);
+});
+t('said of the whole bill after it: 100 more, double it, and who paid half', () => {
+  const c = { people: [{ id: 'n', name: 'Namit', aliases: ['me'] }, { id: 'd', name: 'Deepak' }, { id: 'z', name: 'Zoya' }], members: ['n', 'd', 'z'], me: 'n' };
+  const read = (text, base) => { const r = parseExpense(text, { ...c, base }); return `${r.desc} ${r.amount / 100} ${Object.entries(r.paid).map(([k, v]) => k + v / 100).sort().join(' ')}`; };
+  for (const [text, want] of [['dinner 1200, 100 aur jodo', 'Dinner 1300 n1300'], ['dinner 1200, 100 add karo', 'Dinner 1300 n1300'], ['dinner 1200 paid by Zoya, 100 badha do', 'Dinner 1300 z1300'], ['dinner 1,200, double it', 'Dinner 2400 n2400'], ['dinner 1200, aadha kar do', 'Dinner 600 n600'],
+    ['dinner 1200, Deepak paid half', 'Dinner 1200 d600 n600'], ['dinner 1200, half of it was paid by Deepak', 'Dinner 1200 d600 n600'], ['dinner 1200, aadha Deepak ne diya', 'Dinner 1200 d600 n600'], ['double room 1200', 'Double room 1200 n1200']]) assert.equal(read(text), want, text);
+  assert.equal(parseExpense('100 add karo', { ...c, base: 1200 }).amount, 130000);
+});
 t('two phones with the same stamp: a removal, the budget and the name end the same on both, and nothing is redrawn twice', () => {
   const g = (more, meta) => cleanGroup({ name: 'Trip', nameAt: 1, members: ['a', 'b', 'p'], people: {}, expenses: {}, ...more, meta });
   const out = g({}, { removed: ['p'], gone: { p: 50 }, at: 50 }), back = g({}, { removed: [], gone: { p: -50 }, at: 50 });
@@ -1552,6 +1648,13 @@ t('a stay booking with its dates above the words check-in is read', () => {
   const g = { removed: ['c'], gone: { c: 100 } };
   t('repeat: the total stays, the others keep their proportions', () => {
     const r = repeatMoney(e(), 100, g); assert.equal(r.owed.a + r.owed.b, 10001); assert.equal(r.owed.c, undefined); assert.ok(Math.abs(r.owed.a - 2 * r.owed.b) < 3); assert.deepEqual(r.split.parts, r.owed);
+  });
+  t('repeat: the share of someone who left goes to their family, and only without one to the others', () => {
+    const fam = { members: ['a', 'b', 'c', 'd'], families: { d: 'c' }, removed: ['c'], gone: { c: 100 } };
+    assert.deepEqual(repeatMoney(e(), 100, fam).owed, { a: 5001, b: 2500, d: 2500 });
+    assert.deepEqual(repeatMoney(e(), 100, { ...fam, families: { c: 'd' } }).owed, { a: 5001, b: 2500, d: 2500 });
+    assert.deepEqual(repeatMoney(e(), 100, { ...fam, families: { c: 'b' } }).owed, { a: 5001, b: 5000 });
+    assert.equal(repeatMoney(e(), 100, { ...fam, removed: ['c', 'd'], gone: { c: 100, d: 100 } }).owed.d, undefined);
   });
   t('repeat: a copy due before they left still charges them', () => assert.deepEqual(repeatMoney(e(), 99, g).owed, e().owed));
   t('repeat: added back means charged again', () => assert.deepEqual(repeatMoney(e(), 500, { removed: [], gone: { c: -200 } }).owed, e().owed));
@@ -1884,3 +1987,5 @@ t('a stay booking with its dates above the words check-in is read', () => {
     assert.deepEqual(wrong, []);
   });
 }
+
+for (const [name, fn] of waiting) { try { await fn(); n++; } catch (e) { failed(name, e); } }

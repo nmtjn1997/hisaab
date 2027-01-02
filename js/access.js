@@ -22,6 +22,13 @@ export const pendingClaims = (access) => Object.entries(access || {}).filter(([,
 
 export const adminPids = (access) => [...new Set(Object.values(access || {}).filter((d) => d.admin && d.pid).map((d) => d.pid))];
 
+/** {person: since when} for everyone who opened the group on a phone of their own. The rest are only names someone typed. */
+export function joinedPids(access) {
+  const out = {};
+  for (const v of Object.values(access || {})) if (v.pid && !v.seat) out[v.pid] = Math.min(out[v.pid] ?? Infinity, v.at || 0);
+  return out;
+}
+
 const refs = (e) => [...Object.keys(e.paid || {}), ...Object.keys(e.owed || {}), ...(e.items || []).flatMap((i) => i.who || [])];
 const same = (a, b) => JSON.stringify(a ?? null) === JSON.stringify(b ?? null);
 

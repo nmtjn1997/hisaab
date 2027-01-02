@@ -71,16 +71,26 @@ export function dueRepeats(expenses, now = Date.now()) {
 /** Who on this expense had left the group by `date`. */
 export const leftBy = (e, date, g) => [...new Set([...Object.keys(e.paid), ...Object.keys(e.owed)])].filter((id) => (g?.removed || []).includes(id) && date >= (g.gone?.[id] || 0));
 
+/** Who of the same family is still in the group, and takes over the share of someone who left. */
+export const familyLeft = (g, id) => {
+  const head = g?.families?.[id] || id, here = (m) => m !== id && g.members.includes(m) && !(g.removed || []).includes(m);
+  return here(head) ? head : Object.keys(g?.families || {}).find((m) => g.families[m] === head && here(m));
+};
+
 /**
- * Money fields for a copy due on `date`. People who left by then are not charged: the others share
- * the same total in their old proportions. Null when it cannot go on, because a payer left or nobody
+ * Money fields for a copy due on `date`. People who left by then are not charged: their family
+ * takes over the share, and without one the others share the same total in their old proportions. Null when it cannot go on, because a payer left or nobody
  * is left to share it.
  */
 export function repeatMoney(e, date, g) {
   const left = leftBy(e, date, g);
   if (!left.length) return { paid: e.paid, owed: e.owed, split: e.split, items: e.items };
   if (left.some((id) => e.paid[id])) return null;
-  const stay = (o) => Object.fromEntries(Object.entries(o || {}).filter(([id]) => !left.includes(id)));
+  const stay = (o) => {
+    const out = {};
+    for (const [id, v] of Object.entries(o || {})) { const to = left.includes(id) ? familyLeft(g, id) : id; if (to) out[to] = (out[to] || 0) + v; }
+    return out;
+  };
   const owed = allocate(e.amount, stay(e.owed));
   if (!Object.keys(owed).length) return null;
   const parts = e.split?.mode === 'equal' || e.split?.mode === 'shares';

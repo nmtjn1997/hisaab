@@ -3,7 +3,7 @@
 import { DurableObject } from 'cloudflare:workers';
 import { cleanGroup, mergeGroup, carry, ID } from '../js/merge.js';
 import { diffEntry } from '../js/history.js';
-import { admit, guard, applyRoleOps, adminPids, pendingClaims, askFamily, familyAsks } from '../js/access.js';
+import { admit, guard, applyRoleOps, adminPids, pendingClaims, askFamily, familyAsks, joinedPids } from '../js/access.js';
 import { sendPush, allowedEndpoint, pushLines } from '../js/webpush.js';
 import { scrub } from '../js/scrub.js';
 import { verifyGoogleToken, makeSession, readSession } from '../js/auth.js';
@@ -122,7 +122,7 @@ export class GroupDO extends DurableObject {
     const accessChanged = JSON.stringify(access) !== JSON.stringify(prevAccess || {});
     if (accessChanged) await this.ctx.storage.put('access', access);
     const mine = devFull ? access[devFull] : null;
-    const roles = { me: { ...who, wants: mine?.wants || null, rejected: !!mine?.rejected }, admins: adminPids(access), asks: familyAsks(access), ...(who.admin ? { pending: pendingClaims(access) } : {}) };
+    const roles = { me: { ...who, wants: mine?.wants || null, rejected: !!mine?.rejected }, admins: adminPids(access), asks: familyAsks(access), joined: joinedPids(access), ...(who.admin ? { pending: pendingClaims(access) } : {}) };
     if (newHash && !who.admin) return { status: 403, body: { error: 'only admins can reset the link' } };
     // Only real changes count against the 120-a-minute write budget; re-sends of known data are free.
     const budget = () => {

@@ -68,7 +68,7 @@ const BACK = new Set(['back', 'wapas', 'vapas', 'wapis', 'vaapas', 'waapas', 're
 const MOVED = new Set(['transfer', 'transferred', 'sent', 'send', 'bheja', 'bheje', 'chuka', 'chukaya', 'chukaye', 'udhaar', 'udhar', 'hisaab', 'hisab', 'mil', 'mila', 'mile', 'received', 'got', 'gpay', 'upi', 'phonepe', 'paytm', 'cash']);
 const MOVED_FILL = new Set(['part', 'partial', 'payment', 'advance', 'de', 'di', 'kar', 'gaye', 'gaya', 'gayi', 'gae', 'clear', 'tha', 'the', 'hai', 'hain', 'se', 'ne', 'ko', 'k', 'mein', 'liye']);
 const BACK_FILL = new Set(['up', 'due', 'dues', 'money', 'paisa', 'paise', 'udhaar', 'cash', 'upi', 'gpay', 'phonepe', 'paytm', 'via', 'received', 'mila', 'mile', 'just', 'now', 'today', 'kal', 'settlement', 'debt', 'rupaye', 'rupay']);
-const PRON = new Set(['her', 'him', 'she', 'he', 'usne', 'uska', 'uski', 'use', 'usko', 'unhone', 'unka', 'unki', 'unko']);
+const PRON = new Set(['her', 'him', 'she', 'he', 'usne', 'uska', 'uski', 'use', 'usko', 'uske', 'unhone', 'unka', 'unki', 'unko', 'unke']);
 const DAYS = ['sunday', 'monday', 'tuesday', 'wednesday', 'thursday', 'friday', 'saturday'];
 
 export const CATEGORIES = {
@@ -769,11 +769,165 @@ function patternsOf(people) {
   const P = `(${[...new Set(names)].map((n) => n.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('|') || '(?!)'})(?![\\p{L}\\p{N}])`, N = '(?:₹|rs\\.?)?\\s*(\\d[\\d,]*(?:\\.\\d+)?)', mine = patternsFor(P, N), re = (x) => { const r = mine(x); r.lastIndex = 0; return r; };
   return { names, P, N, re };
 }
+/**
+ * Money between one person and "us" is a payment to the one who speaks: "Deepak gave us 500", "humne Deepak ko 500 diye".
+ * Only when nothing else is said: "gave us 500 for petrol" is a purchase.
+ */
+function paidUs(text, re) {
+  const sum = '₹?\\s*#N\\s*(?:rs\\.?|rupees|rupaye|rupay|bucks|₹)?', way = '\\s*(?:(?:back|wapas|today|aaj|kal|yesterday|now|cash|in|by|via|on|upi|gpay|phonepe|paytm)\\b\\s*)*[.!]*\\s*$';
+  const back = '(?:\\s+(?:back|wapas))?', gave = '(?:gave|paid|sent|returned|transferred|repaid)', diye = '(?:wapas\\s+)?(?:diy[ea]|de\\s+diy[ea]|lauta(?:y[ea])?|bhej[ea]|transfer\\s+kiy[ea])', us = '(?:hume|hame|humein|hamein|humko|hamko|hum\\s+ko)';
+  const toMe = (m, who, n) => `${who} paid me ${n}`, toThem = (m, who, n) => `I paid ${who} ${n}`;
+  return text
+    .replace(re(`^\\s*#P\\s+${gave}\\s+us${back}\\s+${sum}${way}`), toMe)
+    .replace(re(`^\\s*#P\\s+${gave}${back}\\s+${sum}\\s*${back}\\s+to\\s+us${way}`), toMe)
+    .replace(re(`^\\s*#P\\s+ne\\s+${us}\\s+${sum}\\s*${diye}(?:\\s+(?:hai|hain|the))?${way}`), toMe)
+    .replace(re(`^\\s*we(?:\\s+have)?\\s+${gave}${back}\\s+(?:to\\s+)?#P${back}\\s+${sum}${way}`), toThem)
+    .replace(re(`^\\s*(?:humne|hamne|hum\\s+ne)\\s+#P\\s+ko\\s+${sum}\\s*${diye}(?:\\s+(?:hai|hain|the))?${way}`), toThem)
+    .replace(re(`^\\s*(?:maine\\s+)?#P\\s+ko\\s+${sum}\\s*(?:cash\\s+|wapas\\s+)?${diye}(?:\\s+(?:hai|hain|the))?${way}`), toThem)
+    .replace(re(`^\\s*${sum}\\s*#P\\s+ko\\s+(?:wapas\\s+)?${diye}(?:\\s+(?:hai|hain|the))?${way}`), (m, n, who) => toThem(m, who, n))
+    .replace(re(`^\\s*(?:maine\\s+)?(?:paytm|gpay|phonepe|upi|transfer)\\s+(?:kiy[ea]|kar\\s+diy[ea])\\s+${sum}\\s*#P\\s+ko${way}`), (m, n, who) => toThem(m, who, n))
+    .replace(re(`^\\s*(?:cash\\s+)?${sum}\\s*(?:cash\\s+)?(?:was\\s+)?(?:given|paid|sent|returned|transferred)(?:\\s+back)?\\s+to\\s+#P${way}`), (m, n, who) => toThem(m, who, n))
+    .replace(re(`^\\s*i\\s+owed?\\s+#P\\s+${sum}\\s*,?\\s*(?:and|but)\\s+(?:i\\s+)?(?:have\\s+)?(?:paid|gave|returned|sent)\\s+(?:(?:him|her|them|it)\\b\\s*)*${way}`), toThem)
+    .replace(re(`^\\s*#P\\s+${gave}\\s+me\\s+(?:back\\s+)?(?:the\\s+|my\\s+)?${sum}\\s*(?:(?:that\\s+)?(?:he|she|they)\\s+owed(?:\\s+me)?)${way}`), toMe)
+    .replace(re(`^\\s*#P(?:[’']?s|\\s+k[aei])\\s+${sum}\\s*(?:(?:is|was|has\\s+been)\\s+)?(?:received|aa?\\s+ga(?:y[ae]|ye)|mil\\s+ga(?:y[ae]|ye)|came|credited)${way}`), toMe);
+}
+/** What one person is to pay, said after the bill or of a saved one (`base`), is a share: "dinner 1200, Zoya should pay 600". */
+function willPay(text, re, base) {
+  const first = text.match(/\d[\d,]*(?:\.\d+)?/u), num = (n) => +n.replace(/,/g, '');
+  return text.replace(re("#P\\s+(?:(?:should|will|must|has\\s+to|have\\s+to|needs?\\s+to|ought\\s+to)\\s+(?:only\\s+)?(?:pay|give)|owes?)\\s+(?:only\\s+|just\\s+|me\\s+)?#N(?=\\s*(?:[,.;]|$|and\\b))"), (m, who, n, at) => (base ? num(n) < base : first && at > first.index && num(n) < num(first[0])) ? `${who} had ${n}` : m);
+}
+/**
+ * Two who paid, with the word said once: "Deepak paid 600 and Zoya only 400". The second is a payer when both make the bill,
+ * or when no bill is named: "Deepak paid 300 and Zoya 700 for dinner". Otherwise that amount is a share.
+ */
+function twoPaid(text, re) {
+  text = willPay(text, re)
+    .replace(re('^([^\\d]*(\\d[\\d,]*)[^\\d,]*),\\s*#N\\s+for\\s+#P\\s*[.!]*$'), (m, bill, all, n, who) => (+n.replace(/,/g, '') < +all.replace(/,/g, '') ? `${bill}, ${who} had ${n}` : m))
+    .replace(re('(#P)\\s+(paid|gave)\\s*,?\\s*not\\s+(?:me|i)(?=\\s*(?:[,.;]|$))'), '$1 $3');
+  const few = '(?:(?:only|just|sirf)\\s+)?', sum = '#N(?:\\s*(?:rs\\.?|rupees|bucks))?', num = (n) => +n.replace(/,/g, '');
+  const both = (src, m, at, a, b) => { const other = (src.slice(0, at) + src.slice(at + m.length)).match(/\d[\d,]*(?:\.\d+)?/gu) || []; return other.length ? other.length === 1 && num(other[0]) === num(a) + num(b) : null; };
+  text = text.replace(re(`(?:#P|(i))\\s+(?:paid|gave)\\s+${few}${sum}(\\s*,\\s*|\\s+(?:and|aur)\\s+)(?:#P|(me|i))\\s+(only\\s+|just\\s+|sirf\\s+)?${sum}(?![\\p{L}\\d])`), (m, p1, i1, a, mid, p2, i2, little, b, at, src) => {
+    const sure = both(src, m, at, a, b);
+    if (!(sure ?? (!little && !/,/u.test(mid) && !/\b(?:rest|ba+ki|each|had|ate|owes?|share)\b/iu.test(src) && /^\s*(?:$|[,.;]|(?:for|on|in|towards|ke|ka)\s)/iu.test(src.slice(at + m.length))))) // "Zoya 2 beers" is no payment
+      return m;
+    return `${p1 || 'I'} paid ${a} and ${p2 || 'I'} paid ${b}`;
+  });
+  text = text.replace(re(`${sum}\\s+(?:paid\\s+)?by\\s+(?:#P|(me))(\\s*,\\s*|\\s+(?:and|aur)\\s+)(?:only|just|sirf)\\s+${sum}\\s+by\\s+(?:#P|(me))(?![\\p{L}])`), (m, a, p1, i1, mid, b, p2, i2, at, src) => (both(src, m, at, a, b) ? `${p1 || 'I'} paid ${a} and ${p2 || 'I'} paid ${b}` : m));
+  // "Deepak paid only 300, rest by me": how little it was changes nothing.
+  return /\b(?:(?:rest|ba+ki|remaining)\s+(?:was\s+)?(?:paid\s+)?(?:by|from|maine|i)|(?:paid|gave)\s+(?:the\s+)?rest)\b/iu.test(text) ? text.replace(re(`(?:#P|(i))\\s+paid\\s+(?:only|just|sirf)\\s+${sum}`), (m, p1, i1, a) => `${p1 || 'I'} paid ${a}`) : text;
+}
+/** "Two cabs 300 and 400" is one expense of 700, when there are as many amounts as things. */
+function sumOfFew(text) {
+  const few = { two: 2, do: 2, three: 3, teen: 3, four: 4, char: 4 };
+  return text.replace(/(^|[\s,])([2-4]|two|do|three|teen|four|char)\s+(\p{L}+s)\s+((?:₹\s*)?\d[\d,]*(?:(?:\s*,\s*|\s+(?:and|aur)\s+|\s*,\s*and\s+)(?:₹\s*)?\d[\d,]*){1,3})(?![\d.]|\s*(?:each|per|for|by|from|people|persons|nights|days|\p{L}+\s+\d))/giu, (m, b, n, what, list) => {
+    const each = (list.match(/\d[\d,]*\d|\d/gu) || []).map((x) => +x.replace(/,/g, ''));
+    return each.length === (few[n.toLowerCase()] || +n) && each.every((x) => x >= 20) ? `${b}${what} ${each.reduce((a, x) => a + x, 0)}` : m;
+  });
+}
+/**
+ * Said without the small words: "1600 with Deepak 50 50" is 50-50, "two cabs 300 and 400" is 700 for cabs,
+ * and "massage 2500, Zoya ka personal" is only for Zoya.
+ */
+function shortSaid(text, re) {
+  const num = (x) => +x.replace(/,/g, ''), all = (text.match(/\d[\d,]*(?:\.\d+)?/gu) || []).map(num);
+  if (all.length === 3 && Math.max(...all) > 100) text = text.replace(/(^|[^\d,.\/-])([1-9]\d)\s+([1-9]\d)(?=\s*(?:[,.;]|$|\p{L}))/u, (m, b, x, y) => (+x + +y === 100 ? `${b}${x}-${y}` : m)).replace(/^\s*(\d\d-\d\d)\s+(.+)$/u, '$2 $1');
+  text = sumOfFew(text);
+  return text.replace(re('[\\s,]+#P(?:\\s+k[aei]|[’\']?s)\\s+personal(?:\\s+(?:expense|kharcha|hai|tha))*(?=\\s*(?:[,.;]|$))'), ' only for $1')
+    .replace(re('[\\s,]+personal(?:\\s+(?:expense|kharcha))?(?:\\s+(?:of|for))?\\s+#P(?=\\s*(?:[,.;]|$))'), ' only for $1');
+}
+/** More on a bill already named, in Hindi word order: "dinner 1200, 100 aur jodo". With `base` the bill is the saved one. */
+const plusMore = (text, base) => text.replace(/(^|\d[^\d]*?[\s,.]+)(?:aur\s+)?((?:₹\s*)?\d[\d,]*(?:\.\d+)?)\s*(?:rs\.?|rupees|rupaye)?\s+(?:aur\s+|more\s+)?(?:jod(?:o|na|\s+d(?:o|ena|ijiye))?|add\s+kar(?:o|na|\s+d(?:o|ena))?|badha(?:o|\s+d(?:o|ena))?)(?=\s*(?:[,.;]|$))/iu, (m, before, n) => (before || base ? `${before}plus ${n}` : m));
+/** What is said of the whole bill after it: "1200, double it", "1200, Deepak paid half". Only when one amount is named. */
+function ofTheBill(text, re) {
+  const all = text.match(/\d(?:[\d,]*\d)?(?:\.\d+)?/gu) || [], sum = all.length === 1 && Math.round(+all[0].replace(/,/g, '') * 100);
+  if (!sum) return text;
+  const end = '\\s*[.!]*\\s*$', half = '(?:half|aadha|adha)(?:\\s+(?:of\\s+(?:it|the\\s+bill|that)|(?:the\\s+)?(?:bill|amount)))?', times = (x) => text.replace(all[0], String(Math.round(sum * x) / 100));
+  const cut = (x, tail) => times(x).replace(tail, '');
+  const twice = /\d[^\d]*?(\s*,\s*(?:(?:make|do)\s+it\s+double|double\s+(?:it|that|kar(?:o|\s+do)?))[\s.!]*)$/iu, less = /\d[^\d]*?(\s*,\s*(?:make\s+it\s+half|(?:halve|half)\s+it|(?:half|aadha|adha)\s+kar(?:o|\s+do)?)[\s.!]*)$/iu;
+  if (twice.test(text)) return cut(2, text.match(twice)[1]);
+  if (less.test(text)) return cut(0.5, text.match(less)[1]);
+  const one = Math.floor(sum / 2), both = (m, before, who) => (/\b(?:paid|ne)\b/iu.test(before) || before.search(/\d/u) < 0 ? m : `${before}I paid ${(sum - one) / 100} and ${who} paid ${one / 100}`);
+  return text.replace(re(`^(.*[\\s,])#P\\s+(?:has\\s+)?(?:paid|gave)\\s+(?:only\\s+)?${half}${end}`), both)
+    .replace(re(`^(.*[\\s,])${half}\\s+(?:(?:is|was)\\s+)?paid\\s+by\\s+#P${end}`), both)
+    .replace(re(`^(.*[\\s,])${half}\\s+#P\\s+(?:paid|ne\\s+(?:paid|diy[ea]|pay\\s+kiy[ea]))${end}`), both)
+    .replace(re(`^(.*[\\s,])#P\\s+ne\\s+${half}\\s+(?:paid|diy[ea]|pay\\s+kiy[ea])${end}`), both);
+}
+/** A treat for one, shared by the others: "cake 900 for Amit's birthday, split by others" is the cake, except Amit. */
+function byOthers(text, re) {
+  const rest = '(?:the\\s+)?(?:others?|(?:the\\s+)?rest(?:\\s+of\\s+(?:us|them))?|remaining|baaki(?:\\s+(?:sab|log|sabhi))?)';
+  const said = `[\\s,.;]+(?:and\\s+|aur\\s+)?(?:(?:split|shared?|divided?|paid)\\s+(?:equally\\s+)?(?:by|between|among|amongst|with)\\s+${rest}|${rest}\\s+(?:(?:will|to)\\s+)?(?:pay|share|split|denge|dega|de\\s+denge|share\\s+karenge))[\\s.]*$`;
+  text = text.replace(/\b(?:me|i)\s+(?:and|aur)\s+(?:the\s+)?others\b/giu, 'everyone');
+  const end = text.match(re(said)); if (!end) return text;
+  const head = text.slice(0, -end[0].length), treat = 'birthday|bday|gift|present|cake|farewell|party|treat|anniversary|wedding';
+  if (!new RegExp(`\\b(?:${treat})\\b`, 'iu').test(head)) return text;
+  const out = [];
+  let left = head.replace(re(`(?:^|\\s+)(?:for\\s+)?#P(?:[’']?s|\\s+k[aei])\\s+(?=(?:${treat})(?![\\p{L}]))`), (m, who) => { out.push(who); return ' '; });
+  if (!out.length) left = head.replace(re('\\s+for\\s+#P(?=\\s*(?:[,.;]|$))'), (m, who) => { out.push(who); return ''; });
+  return out.length === 1 ? `${left.trim()}, except ${out[0]}` : text;
+}
+/** "Nothing for Zoya" and "Zoya had nothing" leave that person out of the bill: "dinner 900 except Zoya". */
+function noShare(text, re) {
+  const one = '(?:#P|(me|mera|mere|mujhe|maine|i))', who = `${one}(?:\\s+(?:and|aur|or|ya)\\s+${one})?`, none = '(?:nothing|zero|nil|0|kuch\\s+(?:bhi\\s+)?nahi+n?)', join = '(?:^|[\\s,.;]+)(?:(?:so|and|aur|but|to|toh)\\s+)?', end = '(?=\\s*(?:[,.;]|$|(?:and|aur|but)\\s))';
+  const out = [];
+  let rest = text;
+  for (const said of [`${none}\\s+(?:for|from|by|to)\\s+${who}`, `${who}(?:\\s+(?:ka|ke|ki|ke\\s+liye|ne|had|has|ate|eats|drank|took|pays|owes))?\\s+${none}(?:\\s+(?:khaya|khayi|liya|piya|dega|degi|denge|dena|hai|tha))?`]) {
+    rest = rest.replace(re(join + said + end), (m, ...v) => { out.push(...v.slice(0, 4).filter(Boolean).map((x) => (/^(?:mer[ae]|mujhe|maine|i)$/iu.test(x) ? 'me' : x))); return ''; });
+  }
+  // Only beside a bill: "Zoya ne kuch nahi diya" alone says nothing about one. Where "the rest" is named, a 0 is a share like any other.
+  if (!out.length || !/\d/u.test(rest) || !/\p{L}/u.test(rest) || (/\b0\b/u.test(text) && /\b(?:rest|ba+ki)\b/iu.test(text))) return text;
+  return `${rest.replace(/^[\s,.;]+|[\s,.;]+$/gu, '')}, except ${out.join(' and ')}`;
+}
+/** A smaller share said after the bill: "dinner 1000, only 100 for Deepak" is "dinner 1000, Deepak only 100". The rest is shared by the others. */
+function smallShare(text, re, everyone) {
+  const only = '(?:only|just|sirf)', sum = '₹?\\s*#N(?:\\s*(?:rs\\.?|rupees|rupaye|bucks))?', end = '(?:\\s+(?:because|since|as|kyunki|kyuki)\\s+(?:he|she|they|wo|woh)\\s+[^,.;\\d]*)?(?=\\s*(?:[,.;]|$))', join = '(?:^|[\\s,.;]+)(?:(?:so|and|aur|but|to|toh)\\s+)?', num = (n) => +n.replace(/,/g, '');
+  let said = '';
+  const one = '(?:#P|(me|mera|mere))', list = `${one}(?:\\s+(?:and|aur)\\s+${one})?`, each = '(?:\\s+(?:each|per\\s+head|per\\s+person))?';
+  const put = (from, read) => {
+    if (said) return;
+    text = text.replace(re(join + from + end), (m, ...v) => {
+      const at = v.find((x) => typeof x === 'number'), src = v[v.indexOf(at) + 1], before = src.slice(0, at), after = src.slice(at + m.length), { who, n } = read(v, before, m);
+      // "tip only 100 for Amit" is an amount of its own, not a part of the bill.
+      if (!/^[\s]*[,.;]|^\s+(?:so|but|to|toh)\s/iu.test(m) && /\p{L}\s*$/u.test(before) && !re('(?:#P|me|late|early|less|little|sirf)\\s*$').test(before)) return m;
+      const bill = (before.replace(/\b\d+\s*(?:nights?|days?|people|persons?|log|plates?|(?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)\p{L}*)\b/giu, ' ').match(/\d[\d,]*(?:\.\d+)?/gu) || []).map(num), to = who.map((x, i) => [x, [].concat(n)[i] ?? n]).filter(([x]) => x).map(([x, part]) => [/^mer[ae]$/iu.test(x) ? 'me' : x, part]), names = to.map(([x]) => x);
+      if (!names.length || bill.length !== 1 || bill[0] <= to.reduce((a, [, part]) => a + num(part), 0)) return m;
+      const has = (l, x) => l.some((y) => y.toLowerCase() === x.toLowerCase()), some = restOf(`${before} ${after}`).filter((x) => !has(names, x));
+      said = `, ${to.map((x) => x.join(' ')).join(', ')}${/^[\s,.;]*(?:and\s+|aur\s+)?(?:the\s+)?(?:rest|ba+ki)/iu.test(after) ? '' : `, rest ${some.length ? some.join(' and ') : 'equal'}`}`;
+      return said;
+    });
+  };
+  // Who shares the bill, when the words before say so: "for me, Deepak and Zoya", "split with Amit", "except Amit".
+  const restOf = (before) => {
+    const all = '((?:#P|me|myself)(?:(?:\\s*,\\s*(?:and\\s+)?|\\s+(?:and|aur)\\s+)(?:#P|me|myself))*)', names = (l) => l.split(/\s*,\s*(?:and\s+)?|\s+(?:and|aur)\s+/iu).map((x) => (/^(?:me|myself|i)$/iu.test(x) ? 'me' : x));
+    const not = before.match(re(`(?:except|without|minus|not)\\s+(?:for\\s+)?${all}`)), yes = before.match(re(`(?:for|between|among|with)\\s+${all}(?![\\p{L}\\p{M}])`));
+    const list = (m) => names(m[0].replace(/^\S+\s+(?:for\s+)?/u, ''));
+    if (not) { const out = list(not).map((x) => x.toLowerCase()); return everyone.filter((x) => !out.includes(x.toLowerCase())); }
+    if (!yes) return [];
+    const inn = list(yes); return /^with/iu.test(yes[0]) && !inn.includes('me') ? ['me', ...inn] : inn;
+  };
+  // "him" is the one person named before who did not pay.
+  const him = (before) => {
+    const paid = [...before.matchAll(re('(?:paid\\s+by\\s+#P|#P\\s+(?:paid|ne)(?![\\p{L}]))'))].map((m) => (m[1] || m[2]).toLowerCase());
+    const named = [...new Set([...before.matchAll(re('(?:^|[^\\p{L}\\p{M}])#P(?![\\p{L}\\p{M}])'))].map((m) => m[1]).filter((x) => !/^(?:me|i|my)$/iu.test(x) && !paid.includes(x.toLowerCase())))];
+    return named.length === 1 ? named : [];
+  };
+  // One for each: "only 100 for Deepak and 200 for Zoya", "Deepak ka sirf 100 aur Zoya ka 200". In a pair the amount is the part with digits.
+  const pair = `(?:(?:${only}\\s+)?${sum}\\s+(?:(?:for|from|by)\\s+${one}|${one}\\s+(?:ke\\s+liye|ka|ke|ki))|${one}(?:\\s+(?:ke\\s+liye|had|ate|pays|ka|ke|ki))?\\s+(?:${only}\\s+)?${sum})`;
+  put(`(?=[^,.;]*${only})${pair}(?:(?:\\s*,\\s*(?:and\\s+|aur\\s+)?|\\s+(?:and|aur)\\s+)${pair}){1,3}`, (v, before, m) => {
+    const words = [...m.matchAll(re(`${one}|${sum}`))].map((x) => x[3] || x[1] || x[2]), isNum = (x) => /^\d/u.test(x);
+    return { n: words.filter(isNum), who: words.filter((x) => !isNum(x)) };
+  });
+  put(`${only}\\s+${sum}${each}\\s+(?:for|from|by)\\s+${list}`, (v) => ({ n: v[0], who: v.slice(1, 5) }));
+  put(`${only}\\s+${sum}\\s+(?:for|from)\\s+(?:him|her|them)`, (v, before) => ({ n: v[0], who: him(before) }));
+  put(`${only}\\s+${sum}\\s+${list}\\s+(?:ke\\s+liye|ka|ke|ki)`, (v) => ({ n: v[0], who: v.slice(1, 5) }));
+  put(`${list}\\s+(?:ke\\s+liye\\s+|had\\s+|ate\\s+|ka\\s+)?${only}\\s+${sum}${each}`, (v) => ({ n: v[4], who: v.slice(0, 4) }));
+  // Why it is less is not part of what was bought: "Deepak came late".
+  return said ? text.replace(re('(?:^|[,.;]\\s*)#P\\s+(?:came\\s+late|joined\\s+late|ate\\s+(?:less|little|very\\s+little)|had\\s+less|left\\s+early|was\\s+late)(?=\\s*[,.;])'), '').replace(/^[\s,.;]+/u, '').replace(/[,.;]?\s*,?\s*rest\s+equal(?:ly)?(?=.*rest\s+equal)/iu, '') : text;
+}
 function plainPeople(text, people) {
   const { names, P, N, re } = patternsOf(people);
   const num = (n) => +n.replace(/,/g, ''), fund = /\b(?:fund|kitty|pool|pot)\b/iu.test(text), taken = /\b(?:got|get|received|took|collected|borrowed|cash|mila|liy[ae]|back)\b/iu.test(text);
   let treat = null;
-  text = plainEveryday(plainHindi(payerFirst(text, re), re), re);
+  text = plainEveryday(plainHindi(payerFirst(paidUs(text, re), re), re), re);
   const counted = hindiDigits(text), owed = hindiOwing(counted, names) || plainLoans(plainPayBack(counted, re, names.some((n) => /^kal$/iu.test(n))), re);
   text = hindiPeople(owed === counted ? text : owed, names, re);
   text = text
@@ -1001,12 +1155,19 @@ function priceInDigits(text) {
     return words.split(/[\s-]/)[0].toLowerCase() in ONES && !HAS_FEW.test(all.slice(0, at) + ' ') ? m : digits(m, before, words); // "cab one fifty" has no count
   });
 }
+const FEW_ROOMS = '(?:[1-9]|one|two|three|four|five|six)';
 function dropCounts(text, people) {
   if (!/\d{2}/.test(text) || !HAS_FEW.test(text) || /\b(?:each|apiece|per|wal[aei]|ek\s+ka|ek\s+ki|x)\b/iu.test(text)) return text;
   const named = new Set(people.map((p) => fromHindi(p.name || '').trim().toLowerCase().split(/\s+/)[0])), name = (w) => named.has(w.toLowerCase().split(' ')[0]);
   const more = (big, n) => +big >= 20 && +big >= 2 * worth(n.toLowerCase());
   const biggest = Math.max(...(text.match(/\d+(?:\.\d+)?/g) || [0]).map(Number));
   return text
+    // "hostel 3600 me and Zoya one room": how many they took, not an amount for Zoya.
+    .replace(rx(`([\\p{L}\\p{M}]+\\s+(?:(?:in|took|shared|ek\\s+hi)\\s+)?)(${FEW_ROOMS})\\s+((room|bed|tent|hut|villa|cottage|cab|taxi|auto|car|bike|scooter|boat|table)s?|scooty|scooties)((?:\\s+(?:for\\s+)?${FEW_ROOMS}\\s+(?:nights?|days?))?)(?=\\s*(?:[,.;]|$)|\\s+for\\s)`, 'giu'), (m, who, n, what, one, stay, at, all) => {
+      const w = who.trim().split(/\s+/), first = w[0].toLowerCase();
+      if (biggest < 20 || !more(biggest, n) || !(name(first) || /^(?:me|myself|i|us)$/u.test(first))) return m;
+      return `${who.trim()}${one && new RegExp(`\\b${one}s?\\b`, 'iu').test(all.slice(0, at)) ? '' : ` ${what}`}`;
+    })
     // "cab 5 km 300", "auto 8 baje 120", "2 nights 6000"
     .replace(SPAN_FIRST, (m, n) => (biggest < 20 || !more(biggest, n) ? m : ''))
     .replace(COUNT_SPAN, (m, before, n, unit) => (biggest < 20 || !more(biggest, n) ? m : /^(?:1|one)$/iu.test(n) ? before : /^\d+\s+(?:night|day)s?\s+\d/iu.test(text.trim()) ? `${before}${unit}` : /^(?:night|day)/iu.test(unit) ? m : before))
@@ -1294,6 +1455,14 @@ function parseOne(text, ctx) {
   let dated = null;
   for (let d, n = 0; n < 5 && (d = takeDate(text, ctx.now)); n++) { if (!dated || d.at >= dated.at) dated = d; text = d.text.replace(/[\s,]+(?:no|not|nahin?|actually|sorry|to)[\s,]*$/iu, ''); }
   if (!ctx.base && /\d/.test(text = wholeNumbers(text))) text = partOf(plainMany(text, patternsOf(people).re, (who) => sizeWith(who, people, members)), people, members);
+  text = plusMore(text, ctx.base);
+  // Of a saved bill: "double it", "Zoya should pay 600".
+  if (ctx.base) text = willPay(text, patternsOf(people).re, ctx.base).replace(/^\s*(?:(?:make|do)\s+it\s+(double|half)|(double|half|halve|aadha|adha)\s+(?:it|that|kar(?:o|\s+do)?))[\s.!]*$/iu, (m, a, b) => `make it ${Math.round(ctx.base * 100 * (/^double$/iu.test(a || b) ? 2 : 0.5)) / 100}`);
+  if (!ctx.base && !ctx.head) text = ofTheBill(shortSaid(text, patternsOf(people).re), patternsOf(people).re);
+  if (!ctx.base && !ctx.head && /\b(?:others?|rest|remaining|baaki)\b/iu.test(text)) text = byOthers(text, patternsOf(people).re);
+  if (!ctx.base && !ctx.head && /\b(?:paid|gave|pay|give|owes?|for)\b/iu.test(text)) text = twoPaid(text, patternsOf(people).re);
+  if (!ctx.base && !ctx.head && /\b(?:nothing|zero|nil|0|nahi+n?)\b/iu.test(text)) text = noShare(text, patternsOf(people).re);
+  if (!ctx.base && !ctx.head && /\b(?:only|just|sirf)\b/iu.test(text)) text = smallShare(text, patternsOf(people).re, people.filter((p) => members.includes(p.id)).map((p) => (p.id === me ? 'me' : p.name.split(' ')[0])));
   const shared = !ctx.base && !ctx.head && unevenShares(text, { ...ctx, people });
   if (shared) return { ...shared, desc: cap1(as.back(hid.back(shared.desc))), ...(dated && { date: dated.time, slots: { ...shared.slots, when: 'ok' } }) };
   // A promise is not a payment: "I will pay back later".
@@ -1988,13 +2157,42 @@ const FIXES = /\b(?:no|not|nahin?|actually|sorry|wait|instead|matlab|i mean)\b/i
 // With `any`, unknown things ("kokum 100") are cut too; without it they are listed in `unsure`, as they may be a new friend's name.
 // One date for all of them ("12 december lunch 500 and cab 300") goes with each. With more dates each keeps its own:
 // they are cut out as a word without digits, so that no part of a date is taken for an amount.
+/**
+ * One payer for a list of bills: "Deepak paid cab 300, lunch 900 and tea 60" and "toll 95, parking 50, Deepak paid".
+ * Only when the others are a thing and its price. After a comma only: "cab 300, dinner 500 Deepak paid" is about the dinner.
+ */
+function onePayer(all, { names, re }) {
+  if (all.length < 2) return;
+  const sum = '(?:₹|rs\\.?)?\\s*\\d[\\d,]*(?:\\.\\d+)?(?:\\s*(?:rs\\.?|rupees|bucks))?', any = new RegExp(`(?:^|[^\\p{L}])(?:${[...names.map((n) => n.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')), 'i', 'me', 'my', 'mine', 'maine', 'mera', 'paid', 'ne', 'by', 'only', 'just', 'for'].join('|')})(?![\\p{L}\\p{M}])`, 'iu');
+  const bare = (x) => new RegExp(`^(?:and\\s+|aur\\s+)?\\p{L}[\\p{L}\\p{M}\\s]*\\s${sum}[\\s,.;]*$`, 'iu').test(x) && !any.test(x), who = (m) => (/^(?:i|maine)$/iu.test(m) ? 'me' : m);
+  const last = all.length - 1, first = all[0].match(re(`^\\s*(?:#P|(i))\\s+paid\\s+(?:for\\s+)?(?:the\\s+)?(?=\\p{L}[\\p{L}\\p{M}\\s]*\\s${sum}[\\s,.;]*$)`));
+  if (first && all.slice(1).every(bare) && !any.test(all[0].slice(first[0].length))) {
+    const by = who(first[0].trim().replace(/\s+paid[^]*$/iu, ''));
+    for (let i = 1; i <= last; i++) all[i] = `${all[i].replace(/[\s,.;]+$/u, '')} paid by ${by}`;
+    return;
+  }
+  const end = all[last].match(re('\\s*,\\s*(?:(?:and|all|both|sab|dono)\\s+)*(?:(?:was\\s+|were\\s+)?paid\\s+by\\s+(?:#P|(me))|(?:#P|(i))\\s+paid(?:\\s+(?:for\\s+)?(?:both|all|everything|it\\s+all))?|(?:#P\\s+ne|(maine))\\s+diy[ae])[\\s.]*$'));
+  if (!end || !bare(all[last].slice(0, -end[0].length)) || !all.slice(0, last).every(bare)) return;
+  const by = who(end[0].match(re('(?:#P|(?:^|\\s)(me|i|maine)(?=\\s|$))'))[0].trim());
+  all[last] = all[last].slice(0, -end[0].length);
+  for (let i = 0; i <= last; i++) all[i] = `${all[i].replace(/[\s,.;]+$/u, '')} paid by ${by}`;
+}
 export function splitExpenses(said, ctx, any) {
   const as = standIns(heardText(said, ctx.people), ctx.people), hid = hideNames(as.text), back = (t) => as.back(hid.back(t));
   const latin = fromHindi(hid.text); if (partOf(latin, as.people, ctx.members || []) !== latin) return [back(hid.text)];
-  const all = splitSaid(hid.text, { ...ctx, people: as.people }, any);
+  const summed = sumOfFew(hid.text), all = splitSaid(summed, { ...ctx, people: as.people }, any);
+  if (summed !== hid.text && all.length === 1) return [back(hid.text)];
   // "Sneha paid 2400 for dinner and 300 for dessert": she paid both.
   const by = all.length > 1 && !/[.।]\s/u.test(hid.text) && all[0].match(/^(?:(?:kal|aaj|today|yesterday)\s+)?(\p{L}+)\s+(paid|gave|spent)\s+(?:₹|rs\.?)?\s*\d[\d,.]*\s+(?:for|on)\s/iu);
   if (by && all.slice(1).every((x) => /^(?:₹|rs\.?)?\s*\d[\d,.]*\s+(?:for|on)\s+(?:the\s+|a\s+)?\p{L}+(?:\s+\p{L}+)?$/iu.test(x))) for (let i = 1; i < all.length; i++) all[i] = `${by[1]} ${by[2]} ${all[i]}`;
+  // Dates are set aside while the payer is found: each piece already carries its own.
+  const day = '(?:(?:on\\s+)?\\d{1,2}(?:st|nd|rd|th)?\\s+(?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)\\p{L}*(?:\\s+\\d{4})?|yesterday|last\\s+night|today|kal|aaj|parso|(?:on\\s+|last\\s+)?(?:mon|tues|wednes|thurs|fri|satur|sun)day)(?![\\p{L}\\d])', head = new RegExp(`^\\s*${day}[\\s,]+`, 'iu'), tail = new RegExp(`\\s+${day}[\\s.]*$`, 'iu');
+  const dates = all.map((x) => [x.match(head)?.[0] || '', x.match(tail)?.[0] || '']), plain = all.map((x, i) => x.slice(dates[i][0].length, x.length - dates[i][1].length));
+  onePayer(plain, patternsOf(as.people));
+  plain.forEach((x, i) => { all[i] = dates[i][0] + x + dates[i][1]; });
+  // One day said before or after the whole list is the day of each: "yesterday cab 300, dinner 500".
+  const end = all.length - 1, one = dates[0][0] || dates[end][1];
+  if (end > 0 && one && !/[.।]\s/u.test(hid.text) && dates.every(([a, b], i) => (!a || (i === 0 && a === one)) && (!b || (i === end && b === one))) && !plain.some((x) => new RegExp(`(?:^|\\s)${day}`, 'iu').test(x))) plain.forEach((x, i) => { if (!dates[i][0] && !dates[i][1]) all[i] = `${one.replace(/[\s,.]+/gu, ' ').trim()} ${x.trim()}`; });
   return Object.assign(all.map(back), all.unsure && { unsure: all.unsure.map(back) });
 }
 function splitSaid(said, ctx, any) {

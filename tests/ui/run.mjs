@@ -1,6 +1,7 @@
 // Browser tests for the mic and for removing people, in real Chrome with a scripted speech
 // engine. Nothing leaves the machine: the sync server is played by the same merge code.
 //   PLAYWRIGHT_CORE=/path/to/node_modules/playwright-core node tests/ui/run.mjs [name filter]
+//   PAGES=3: pages open at once. PART=1/2: the first half. Tests named "file:" share a PDF, run them together.
 import http from 'node:http';
 import { readFile } from 'node:fs/promises';
 import { createRequire } from 'node:module';
@@ -90,7 +91,7 @@ async function run(name, o, fn) {
     if (!/\/g\/\w+$/.test(new URL(q.url()).pathname) || !o.live) return route.abort();
     const b = q.postDataJSON();
     server.data = b.data ? mergeGroup(server.data, cleanGroup(b.data)) : server.data || cleanGroup(null);
-    await route.fulfill({ json: { data: server.data, hist: [], denied: [], roles: { me: { pid: 'me1', admin: !o.member }, admins: [o.member || 'me1'], pending: [] } }, headers: { 'Access-Control-Allow-Origin': '*' } });
+    await route.fulfill({ json: { data: server.data, hist: [], denied: [], roles: { me: { pid: 'me1', admin: !o.member }, admins: [o.member || 'me1'], pending: [], ...(o.joined ? { joined: o.joined } : {}) } }, headers: { 'Access-Control-Allow-Origin': '*' } });
   });
   const page = await ctx.newPage();
   page.setDefaultTimeout(5000);
@@ -1114,6 +1115,23 @@ t('reload: the button brings a friend\'s new expense and says how fresh it is', 
   const { gid: _g, ...e } = exp('far', { dee1: 5000 }, { me1: 2500, dee1: 2500 }); h.server.data.expenses.far = e; await h.page.locator('[data-act=reload]').click(); await h.tick(400); await h.page.waitForSelector('a[href="#/e/far"]');
   assert.match(await h.page.locator('.toast').innerText(), /Up to date/);
 });
+t('people: shows who joined from their own phone and who is only a name', { at: '#/g/g1/members', live: true, joined: { me1: T0, dee1: T0 + 864e5 }, group: liveG }, async (h) => {
+  const rows = () => h.page.$$eval('.prow', (l) => l.map((r) => r.textContent.replace(/\s+/g, ' ')));
+  await h.page.waitForSelector('#joined');
+  assert.match(await h.page.textContent('#joined'), /2 of 4 joined/);
+  const by = async (n) => (await rows()).find((r) => r.includes(n));
+  assert.match(await by('Deepak'), /Joined \d/);
+  assert.match(await by('Priya'), /Only a name, not joined/);
+  assert.ok(!/ · \s*$/.test(await h.page.textContent('.prow:nth-child(3) .s')));
+  const inv = await h.page.$$eval('[data-act=invitePerson]', (l) => l.map((b) => b.dataset.id));
+  assert.deepEqual(inv.sort(), ['pri1', 'rah1']);
+});
+t('people: with an older server, and in a group on this phone only, nothing is claimed', { at: '#/g/g1/members', live: true, group: liveG }, async (h) => {
+  await h.page.waitForSelector('[data-act=invitePerson]');
+  assert.equal(await h.page.$('#joined'), null);
+  assert.ok(!/not joined/.test(await h.page.textContent('.list')));
+  assert.equal((await h.page.$$('[data-act=invitePerson]')).length, 3);
+});
 t('reload: without a connection it says so, in the group and on Home', { group: { live: { ...liveG.live, syncedAt: T0 } } }, async (h) => {
   await h.page.evaluate(() => Object.defineProperty(navigator, 'onLine', { get: () => false })); await h.page.locator('[data-act=reload]').click(); await h.page.getByText('You are offline').waitFor(); assert.match(await h.page.locator('#fresh').innerText(), /^Offline, last updated .*\d\d:\d\d$/);
   await h.page.evaluate(() => { location.hash = '#/'; }); await h.tick(500); assert.match(await h.page.locator('#fresh').innerText(), /^Offline, last updated/);
@@ -1351,7 +1369,7 @@ const wait = (h, ms = 400) => h.page.waitForTimeout(ms).then(() => h.tick(ms));
 t('windows: expenses added in two windows at the same moment are both kept', { at: '#/g/g1' }, async (h) => {
   const p2 = await second(h); await Promise.all([put(h.page, 'one'), put(p2, 'two')]); await wait(h);
   await p2.waitForTimeout(400); assert.equal(await names(h.page), 'one,two');
-  for (const p of [h.page, p2]) await p.waitForFunction(() => /one[^]*two|two[^]*one/.test(document.querySelector('#view').innerText), null, { polling: 100 });
+  for (const p of [h.page, p2]) await p.locator('#view', { hasText: /one[^]*two|two[^]*one/ }).waitFor();
 });
 for (const first of [false, true]) t(`windows: a write that never saw my last expense does not take it away${first ? ', on the first write too' : ''}`, { at: '#/g/g1' }, async (h) => {
   if (!first) { await put(h.page, 'zero'); await wait(h); }
@@ -1626,6 +1644,19 @@ t('family: the head leaves, the other one stands for the family and nothing move
   const g = (await h.state()).groups.g1; assert.deepEqual([g.families, g.weights, g.removed], [{ dee1: 'rah1' }, { rah1: 2 }, ['dee1']]);
   await goTo(h, '#/g/g1/balances'); assert.match(await h.page.locator('.stack').innerText(), /Rahul[\s\S]*₹600/);
 });
+t('family: removing the head says who takes over, and Undo puts the family back as it was', { at: M, group: { families: { rah1: 'dee1' }, weights: { dee1: 2 } }, expenses: { e1: { ...exp('e1', { me1: 90000 }, { me1: 30000, dee1: 60000 }), repeat: { every: 'month' } } } }, async (h) => {
+  const fam = async () => { await h.tick(500); const g = (await h.state()).groups.g1; return [g.families, g.weights]; }, was = await fam();
+  await h.page.locator('[data-act=managePerson][data-id=dee1]').click(); await h.page.locator('[data-x=rm]').click();
+  const says = await h.page.locator('.sheet').innerText(); assert.match(says, /stays with Rahul/); assert.match(says, /Rahul takes their share/); assert.doesNotMatch(says, /still owe/);
+  await h.page.locator('.sheet [data-ok]').click(); assert.deepEqual((await fam())[0], { dee1: 'rah1' });
+  await h.page.getByText('Undo').click(); assert.deepEqual(await fam(), was);
+});
+t('family: deleting the head from People needs no payment first, the partner keeps the balance, and Undo puts the family back', { at: '#/p/dee1', group: { families: { rah1: 'dee1' }, weights: { dee1: 2 } }, expenses: { e1: exp('e1', { me1: 90000 }, { me1: 30000, dee1: 60000 }) } }, async (h) => {
+  const fam = async () => { await h.tick(500); const g = (await h.state()).groups.g1; return [g.families, g.weights]; }, was = await fam();
+  await h.page.locator('[data-act=editPerson]').first().click(); await h.page.locator('.sheet [data-del]').click(); await h.page.getByText('They leave all your groups').waitFor();
+  await h.page.locator('.sheet [data-ok]').click(); assert.deepEqual(await fam(), [{ dee1: 'rah1' }, { rah1: 2 }]);
+  await h.page.getByText('Undo').click(); assert.deepEqual(await fam(), was);
+});
 t('family: a new name on the plain link says who she is with, and is no extra share until an admin answers', joins(['Namit', 'Deepak'], { newPhone: true, member: 'r0' }), async (h) => {
   await h.page.fill('#myname', 'Himi'); await h.page.click('#join'); await h.tick(300); assert.match(await hashOf(h), /join/); // not said yet
   if (process.env.SHOT) await h.page.screenshot({ path: process.env.SHOT + '/family-join.png' });
@@ -1666,7 +1697,7 @@ t('save: a second tap before the next page is drawn does nothing', { at: '#/add?
     return [before, b.isConnected, b.contains(el)];
   });
   assert.deepEqual(hit, [true, true, false]);
-  await h.page.waitForFunction(() => location.hash.startsWith('#/g/')); await h.tick(700);
+  await h.page.waitForURL(/#\/g\//); await h.tick(700);
   assert.equal(Object.keys((await h.state()).expenses).length, 1);
   await h.page.evaluate(() => { location.hash = '#/add?g=g1'; }); await h.page.waitForSelector('#smart'); await h.page.locator('#smart').click(); // the next form can be used
 });
@@ -1739,10 +1770,22 @@ for (const by of ['split', 'payer']) t(`new name: nobody unknown on the expense 
   if (by === 'payer') assert.ok(ids.some((id) => s.people[id].name === 'Zoya') && s.groups.g1.members.some((id) => s.people[id]?.name === 'Zoya'));
 });
 
+// A correction spoken on a saved bill of 1200, typed by hand (no words kept) or spoken earlier.
+const fixed = [['200 less', 100000, 'me1', { dee1: 25000, me1: 25000, pri1: 25000, rah1: 25000 }], ['double it', 240000, 'me1', { dee1: 60000, me1: 60000, pri1: 60000, rah1: 60000 }], ['Priya should pay 600', 120000, 'me1', { dee1: 20000, me1: 20000, pri1: 60000, rah1: 20000 }],
+  ["Deepak's share is 600", 120000, 'me1', { dee1: 60000, me1: 20000, pri1: 20000, rah1: 20000 }], ['sorry 1250 not 1200', 125000, 'me1', { dee1: 31250, me1: 31250, pri1: 31250, rah1: 31250 }], ['it was Deepak who paid', 120000, 'dee1', { dee1: 30000, me1: 30000, pri1: 30000, rah1: 30000 }], ['1500', 150000, 'me1', { dee1: 37500, me1: 37500, pri1: 37500, rah1: 37500 }]];
+for (const [kind, text] of [['typed by hand', ''], ['spoken', 'lunch 1200']]) t(`edit: corrections spoken on a bill ${kind}`, { at: '#/e/e1/edit', ready: '#save', expenses: { e1: { ...exp('e1', { me1: 120000 }, { me1: 30000, dee1: 30000, pri1: 30000, rah1: 30000 }), split: { mode: 'equal', parts: { me1: 1, dee1: 1, pri1: 1, rah1: 1 } }, text } } }, async (h) => {
+  const first = await h.page.evaluate(() => localStorage.getItem('hisaab:v1'));
+  for (const [said, amount, payer, owed] of fixed) {
+    await h.page.evaluate((s) => { localStorage.setItem('hisaab:v1', s); location.hash = '#/e/e1/edit'; }, first); await h.page.reload(); await h.page.waitForSelector('#save');
+    await h.mic(); await h.say([[said, true]]); await h.tick(1800); await h.page.locator('#save').click(); await h.page.locator('#save').waitFor({ state: 'detached' });
+    const e = (await h.state()).expenses.e1; assert.deepEqual([e.amount, Object.keys(e.paid).join(), e.owed], [amount, payer, owed], said);
+  }
+});
+
 // PART=1/2 runs every second case, PART=2/2 the others, so two halves can run at the same time.
 if (process.env.PART) { const [k, n] = process.env.PART.split('/').map(Number); jobs.splice(0, jobs.length, ...jobs.filter((_, i) => i % n === k - 1)); }
 // Each case has its own browser context, so four at a time do not see each other.
-await Promise.all(Array.from({ length: 4 }, async () => { while (jobs.length) await jobs.shift()(); }));
+await Promise.all(Array.from({ length: +process.env.PAGES || 3 }, async () => { while (jobs.length) await jobs.shift()(); }));
 await browser.close(); srv.close();
 console.log(`\n${pass} passed, ${fail} failed`);
 process.exit(fail ? 1 : 0);

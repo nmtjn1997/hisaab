@@ -133,15 +133,16 @@ export function sync(gid, { push = true } = {}) {
       if (!r.ok) throw new Error('HTTP ' + r.status);
       const { data, hist, roles: rr, denied } = await r.json();
       if (roles) delete g.live.pendingRoles;
-      const asked = JSON.stringify(g.live.asks || {});
+      const seen = () => JSON.stringify([g.live.asks || {}, g.live.joined || {}]), was = seen();
       if (rr) {
         g.live.admin = !!rr.me?.admin; g.live.admins = (rr.admins || []).map(toLocal(g));
         g.live.wants = rr.me?.wants ? toLocal(g)(rr.me.wants) : null; g.live.rejected = !!rr.me?.rejected;
         if (rr.asks) { g.live.asks = mapBoth(rr.asks, toLocal(g)); delete g.live.ask; }
+        if (rr.joined) g.live.joined = Object.fromEntries(Object.entries(rr.joined).map(([id, at]) => [toLocal(g)(id), at]));
         g.live.pending = (rr.pending || []).map((p) => ({ ...p, wants: toLocal(g)(p.wants) }));
       }
       const refused = revertDenied(gid, data, denied);
-      const changed = apply(gid, data) + applyHistory(gid, hist) + refused + (asked !== JSON.stringify(g.live.asks || {}) ? 1 : 0);
+      const changed = apply(gid, data) + applyHistory(gid, hist) + refused + (was !== seen() ? 1 : 0);
       if (refused) g.live.denied = { n: refused, at: Date.now() };
       if (push) g.live.sig = sent;
       if (sig(gid) !== g.live.sig) again.add(gid); // something changed while we were away
