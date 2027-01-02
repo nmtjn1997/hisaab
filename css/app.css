@@ -468,6 +468,6 @@ main:focus { outline: none; }
 .wait { color: var(--warn); }
 .wait .i { vertical-align: -3px; }
 .fresh.w { color: var(--warn); }
-.fresh.on .i, .pull.on .i { animation: spin 0.8s linear infinite; }
+.fresh.on .i, #reloadtop.on .i, .pull.on .i { animation: spin 0.8s linear infinite; }
 .pull { position: fixed; top: -44px; left: 50%; z-index: 60; display: flex; align-items: center; gap: 8px; padding: 8px 14px; border-radius: 99px; background: var(--surface-2); border: 1px solid var(--line); font-size: 13px; font-weight: 600; white-space: nowrap; pointer-events: none; }
 @supports (padding: env(safe-area-inset-top)) { .pull { margin-top: env(safe-area-inset-top); } }

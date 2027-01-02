@@ -43,7 +43,7 @@ async function run([name, at, state, fn]) {
     hash: () => page.evaluate(() => location.hash),
     shot: (n) => SHOT && page.screenshot({ path: `${SHOT}/${engine}-${n}.png` }),
   };
-  try { await page.goto(base + at); await page.waitForSelector(state.me ? '#nav a' : '.welcome'); await page.waitForTimeout(500); await fn(h); assert.deepEqual(errs, []); pass++; console.log('ok   ' + name); }
+  try { await page.goto(base + at); await page.waitForSelector(state.me ? '#top h1' : '.welcome'); await page.waitForTimeout(500); await fn(h); assert.deepEqual(errs, []); pass++; console.log('ok   ' + name); }
   catch (e) { fail++; console.log('FAIL ' + name + '\n       ' + String(e.message).split('\n').slice(0, 8).join(' | ').slice(0, 400)); await h.shot('FAIL-' + name.replace(/\W+/g, '-')).catch(() => {}); }
   await ctx.close();
 }
@@ -118,6 +118,21 @@ t('pulling down from the top reloads, a short pull does not', G, shared1(), asyn
   const top = h.page.locator('.hero'); await h.finger(top, 0, 50); assert.equal(await h.page.getByText('Up to date').count(), 0);
   await h.finger(top, 0, 260); await h.page.getByText('Up to date').waitFor(); assert.ok(asked > 0); assert.match(await h.page.locator('#fresh').innerText(), /Updated \d+ s ago/); assert.equal(await h.page.locator('.pull').count(), 0); await h.shot('reload');
 }, 'real');
+const answers = async (h, state = {}) => { await h.page.route(/workers\.dev\/g\/g1$/, (r) => { state.asked = (state.asked || 0) + 1; return r.fulfill({ json: { data: { name: 'Goa', members: ['me1', 'dee1'], people: {}, expenses: {} }, hist: [], denied: [], roles: { me: { pid: 'me1', admin: true }, admins: ['me1'], pending: [] } }, headers: { 'Access-Control-Allow-Origin': '*' } }); }); return state; };
+for (const at of ['#/', '#/groups', '#/people', '#/p/dee1', '#/stats', '#/search?q=lunch', '#/settings', '#/e/a1', '#/g/g1/balances', '#/g/g1/members', '#/g/g1/report', '#/add?g=g1', '#/e/a1/edit']) t(`pulling down reloads on ${at}`, at, shared1(), async (h) => {
+  await answers(h); await h.page.waitForTimeout(300); const before = await h.page.evaluate(() => JSON.parse(localStorage.getItem('hisaab:v1')).groups.g1.live.syncedAt);
+  const typed = /add|edit/.test(at); if (typed) { await h.page.locator('#smart').fill('Dinner 777'); await h.page.evaluate(() => { document.activeElement.blur(); scrollTo(0, 0); }); }
+  await h.finger(h.page.locator('#top h1'), 0, 300); await h.page.getByText('Up to date').waitFor();
+  assert.ok((await h.state()).groups.g1.live.syncedAt > before); assert.equal(await h.hash(), at); assert.equal(await h.page.locator('.pull').count(), 0);
+  if (typed) assert.equal(await h.page.locator('#smart').inputValue(), 'Dinner 777');
+}, 'real');
+t('the Reload button is in the head of pages without the "Updated" tag', '#/groups', shared1(), async (h) => {
+  for (const [p, n] of [['#/groups', 1], ['#/people', 1], ['#/p/dee1', 1], ['#/stats', 1], ['#/search', 1], ['#/settings', 1], ['#/e/a1', 1], ['#/g/g1/report', 1], ['#/', 0], ['#/g/g1', 0], ['#/add', 0]]) {
+    await h.page.evaluate((x) => { location.hash = x; }, p); await h.page.waitForTimeout(500); assert.equal(await h.page.locator('#reloadtop').count(), n, p);
+    assert.ok(await h.page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), p + ' fits');
+  }
+  await answers(h); await h.page.evaluate(() => { location.hash = '#/people'; }); await h.page.waitForTimeout(500); await h.shot('reload-top'); await h.page.locator('#reloadtop').tap(); await h.page.getByText('Up to date').waitFor();
+});
 await Promise.all(Array.from({ length: 4 }, async () => { for (let j; (j = jobs.shift());) await run(j); }));
 console.log(`\n${engine}: ${pass} passed, ${fail} failed`);
 await browser.close(); srv.close(); process.exit(fail ? 1 : 0);

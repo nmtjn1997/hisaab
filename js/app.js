@@ -565,8 +565,8 @@ async function render() {
   nav.hidden = !!v.bare || v.nav === false;
   document.body.classList.toggle('no-nav', nav.hidden);
   top.innerHTML = v.back
-    ? `<a class="icon-btn" href="#${v.back}" aria-label="Back" data-back>${icon('back')}</a><h1>${esc(v.title)}</h1>${v.actions || ''}`
-    : `<div class="brand" style="flex:1"><span class="logo">h</span><h1>${esc(v.title || 'Hisaab')}</h1></div>${v.actions || ''}`;
+    ? `<a class="icon-btn" href="#${v.back}" aria-label="Back" data-back>${icon('back')}</a><h1>${esc(v.title)}</h1>${reloadBtn(path)}${v.actions || ''}`
+    : `<div class="brand" style="flex:1"><span class="logo">h</span><h1>${esc(v.title || 'Hisaab')}</h1></div>${reloadBtn(path)}${v.actions || ''}`;
   const tab = v.tab || '';
   nav.style.gridTemplateColumns = `repeat(${flag('insights') ? 5 : 4}, 1fr)`;
   nav.innerHTML = [
@@ -703,6 +703,7 @@ let sentAt = {};
 function unsentNow(gid) { const c = sentAt[gid]; return c && Date.now() - c.at < 1000 && Date.now() >= c.at ? c.ids : (sentAt[gid] = { at: Date.now(), ids: new Set(Sync.unsent(gid)) }).ids; }
 function showFresh() {
   showWaiting();
+  $('#reloadtop')?.classList.toggle('on', loading);
   const el = $('#fresh');
   if (!el || (el.dataset.g && !st().groups[el.dataset.g]?.live)) return;
   const text = freshText(el.dataset.g);
@@ -711,6 +712,15 @@ function showFresh() {
   el.parentElement.classList.toggle('on', loading);
 }
 setInterval(showFresh, 2000);
+const FORM_PAGE = /^\/(add|e\/\w+\/edit)$/;
+/** Pages of one group ask for that group, all others for every group. null: before joining there is nothing to reload. */
+function reloadScope() {
+  const { path } = parseHash();
+  if (!st().me || /^\/(welcome|demo|import|join)/.test(path)) return null;
+  return path.match(/^\/g\/(\w+)/)?.[1] || st().expenses[path.match(/^\/e\/(\w+)/)?.[1]]?.gid || '';
+}
+/** The button in the page head, where the "Updated 5 s ago" tag is not on the page. */
+const reloadBtn = (path) => (path === '/' || /^\/g\/\w+(?!.*\/report)/.test(path) || FORM_PAGE.test(path) || reloadScope() === null || !(reloadScope() ? st().groups[reloadScope()]?.live?.key : liveGroups().length) ? '' : `<button class="icon-btn" id="reloadtop" data-act="reload" data-g="${reloadScope()}" aria-label="Reload">${icon('reload')}</button>`);
 /** Ask the server now, for one group or for all. */
 async function reload(gid) {
   const list = gid ? [st().groups[gid]].filter((g) => g?.live?.key) : liveGroups();
@@ -720,19 +730,21 @@ async function reload(gid) {
   loading = true; showFresh();
   const done = await Promise.all(list.map((g) => Sync.sync(g.id, { push: liveSig(g.id) !== g.live.sig })));
   loading = false; sentAt = {};
-  done.forEach((r, i) => { if (r.changed) refreshIfShowing(list[i].id); });
+  // Asked for by hand, so any page draws its new numbers. A form or a field in use keeps what is typed; it reads the new records when it saves.
+  if (done.some((r) => r.changed) && !closeSheet && !swiping() && !FORM_PAGE.test(parseHash().path) && !document.activeElement?.matches('input, textarea, select')) render();
   const failed = list.filter((g, i) => !done[i].ok);
   toast(!failed.length ? 'Up to date' : failed[0].live.error === 'Offline' ? 'You are offline. Showing what this phone has.' : `Could not update ${failed.map((g) => g.name).join(', ')}. Try again.`);
   showFresh();
 }
-// Pulling down from the top of Home or a group reloads, as in other apps.
+// Pulling down from the top of any page reloads, as in other apps.
 {
   const FAR = 90;
   let pull = null, tag = null;
   const end = (run) => { const p = pull; pull = null; if (!tag) return; if (run && p?.far) reload(p.gid); tag.remove(); tag = null; };
   addEventListener('touchstart', (e) => {
-    const { path } = parseHash(), gid = path.match(/^\/g\/(\w+)(?!.*\/report)/)?.[1];
-    if (e.touches.length !== 1 || scrollY > 0 || closeSheet || (path !== '/' && !gid) || e.target.closest?.('input, textarea, #nav')) return end();
+    const gid = reloadScope();
+    if (e.touches.length !== 1 || scrollY > 0 || closeSheet || closeVoice || gid === null || e.target.closest?.('input, textarea, select, #nav')) return end();
+    for (let el = e.target; el && el !== document.body; el = el.parentElement) if (el.scrollTop > 0) return end(); // a list of its own, scrolled down
     pull = { x: e.touches[0].clientX, y: e.touches[0].clientY, gid };
   }, { passive: true });
   addEventListener('touchmove', (e) => {
