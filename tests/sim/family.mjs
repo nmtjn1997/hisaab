@@ -27,7 +27,7 @@ if (!isMainThread) {
     async admin(who) { st().groups[gid].live.pendingRoles = { admins: { [Sync.remoteId(gid, id(who))]: true } }; await sync({ push: 'force' }); },
     async pay({ key, by, amount, over }) { S.upsertExpense({ id: key, gid, kind: 'expense', desc: key, amount, date: 1, category: 'food', paid: { [id(by)]: amount }, owed: M.computeOwed(amount, { mode: 'equal', parts: Object.fromEntries(over.map((x) => [id(x), 1])) }), split: { mode: 'equal', parts: {} } }); await sync(); },
     async rename({ key, desc }) { S.upsertExpense({ id: key, desc }); await sync(); return st().expenses[key].desc; },
-    async see() { await sync(); const b = S.groupBalances(gid), g = st().groups[gid]; return { bal: Object.fromEntries(Object.entries(b).map(([k, v]) => [st().people[S.headOf ? S.headOf(gid, k) : k].name, v]).sort()), fam: Object.fromEntries(Object.entries(g.families || {}).map(([a, c]) => [st().people[a].name, st().people[c].name]).sort()), asks: Object.keys(g.live.asks || {}).length, budget: g.budget || 0 }; },
+    async see() { await sync(); const b = S.groupBalances(gid), g = st().groups[gid]; return { bal: Object.fromEntries(Object.entries(b).map(([k, v]) => [st().people[S.headOf ? S.headOf(gid, k) : k].name, v]).sort()), fam: Object.fromEntries(Object.entries(g.families || {}).map(([a, c]) => [st().people[a].name, st().people[c].name]).sort()), asks: Object.keys(g.live.asks || {}).length, budget: g.budget || 0, joined: Object.keys(g.live.joined || {}).map((i) => st().people[i]?.name).sort() }; },
   };
   parentPort.on('message', async (m) => {
     if (m.net) { const r = wait.get(m.net); wait.delete(m.net); r(new Response(m.body, { status: m.status })); return; }
@@ -64,7 +64,7 @@ if (!isMainThread) {
     for (const who of ['Deepak', 'Himi', 'Himani'].slice(0, count - 1)) await (ps[who] = await phone()).join({ ...at, me: who, as: who });
     for (const [key, by, amount] of bills) { const p = ps[by] || namit; await p.see(); await p.pay({ key, by, amount, over: ['Namit', 'Deepak'] }); }
     const seen = await all(Object.values(ps)); want ||= seen[0].bal;
-    for (const s of seen) { assert.deepEqual(s.bal, want); assert.deepEqual(s.fam, { Himani: 'Deepak', Himi: 'Namit' }); assert.equal(Object.values(s.bal).reduce((a, b) => a + b, 0), 0); }
+    for (const s of seen) { assert.deepEqual(s.joined, Object.keys(ps).sort()); assert.deepEqual(s.bal, want); assert.deepEqual(s.fam, { Himani: 'Deepak', Himi: 'Namit' }); assert.equal(Object.values(s.bal).reduce((a, b) => a + b, 0), 0); }
     if (ps.Himi) { assert.equal(await ps.Himi.rename({ key: 'a', desc: 'by family' }), 'by family'); assert.equal(await ps.Himi.rename({ key: 'c', desc: 'not hers' }), 'c'); }
     ok(`two couples on ${count} phones: ${JSON.stringify(want)}`);
   }
